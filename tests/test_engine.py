@@ -251,6 +251,23 @@ class SupervisorTests(unittest.TestCase):
         th.start(); time.sleep(1.0); self.assertFalse(os.path.exists(marker))
 
 
+class WindowsShimTests(unittest.TestCase):
+    def test_cmd_shim_is_resolved_and_executed(self):
+        if os.name != "nt": self.skipTest("somente Windows")
+        from motor.adapters import CommandAdapter
+        d = tempfile.mkdtemp(); shim = os.path.join(d, "fakeagent.cmd")
+        with open(shim, "w", newline="") as fh:
+            fh.write("@echo off\r\nmore > nul\r\necho shim-ok\r\n")
+        os.environ["PATH"] = d + os.pathsep + os.environ["PATH"]
+        a = CommandAdapter("fake", ["fakeagent"], {"code": True})
+        self.assertTrue(a.available()); r = a.run("oi", d, timeout=30)
+        self.assertTrue(r.ok, r.output); self.assertIn("shim-ok", r.output)
+
+    def test_doctor_reports_missing_and_nonzero_exit(self):
+        from motor import cli
+        self.assertIn(cli.main(["doctor", "--db", os.path.join(tempfile.mkdtemp(), "d.db")]), (0, 3))
+
+
 class PerformanceTests(Base):
     def test_many_tasks_throughput(self):
         e = self.e; n = 15

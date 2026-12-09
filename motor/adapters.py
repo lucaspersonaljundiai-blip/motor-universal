@@ -92,7 +92,10 @@ class CommandAdapter(Adapter):
         return shutil.which(self.argv[0]) is not None
 
     def run(self, prompt, cwd, env=None, timeout=900, on_activity=None, should_stop=None):
-        return run_monitored(self.argv, cwd, env or security.clean_env(), prompt, timeout, on_activity, should_stop)
+        exe = shutil.which(self.argv[0]) or self.argv[0]     # resolve .cmd/.exe no Windows (npm instala shims .cmd)
+        argv = [exe, *self.argv[1:]]
+        return run_monitored(argv, cwd, env or security.clean_env(), prompt, timeout, on_activity, should_stop,
+                             shell=exe.lower().endswith((".cmd", ".bat")))
 
 
 class DeepSeekAdapter(Adapter):

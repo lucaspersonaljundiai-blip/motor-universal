@@ -18,7 +18,7 @@ def build(args):
 
 def main(argv=None):
     ap = argparse.ArgumentParser("motor")
-    ap.add_argument("cmd", choices=["mission", "run", "status", "audit", "pause", "resume", "adapters", "serve"])
+    ap.add_argument("cmd", choices=["mission", "run", "status", "audit", "pause", "resume", "adapters", "serve", "doctor"])
     ap.add_argument("arg", nargs="?")
     ap.add_argument("--db", default=os.environ.get("MOTOR_DB", os.path.join(ROOT, "state", "motor.db")))
     ap.add_argument("--workdir", default=os.getcwd())
@@ -41,6 +41,17 @@ def main(argv=None):
         db.set_ctl("paused", "0")
     elif a.cmd == "adapters":
         print(json.dumps([x.describe() for x in reg.values()], ensure_ascii=False, indent=1))
+    elif a.cmd == "doctor":
+        need = {"claude-code": "instalar o CLI 'claude' e fazer login (claude /login)",
+                "codex": "instalar o CLI 'codex' e fazer login",
+                "deepseek": "definir DEEPSEEK_API_KEY (variável de ambiente ou ~/.motor-universal/credentials.json)"}
+        ok = [n for n, x in reg.items() if x.available()]
+        for n, x in reg.items():
+            print(("OK      " if x.available() else "FALTA   ") + n + ("" if x.available() else " -> " + need.get(n, "ver config/adapters.json")))
+        coders = [n for n in ok if reg[n].can("code")]; auds = [n for n in ok if reg[n].can("audit")]
+        print(f"executores de código: {coders or 'NENHUM'} | auditores: {auds or 'NENHUM'}")
+        print("independência: " + ("ok" if len({*coders, *auds}) >= 2 else "INSUFICIENTE (precisa de >= 2 agentes distintos)"))
+        return 0 if coders and len({*coders, *auds}) >= 2 else 3
     elif a.cmd == "serve":
         srv = dashboard.make_server(db, reg); print(f"http://127.0.0.1:8765/?token={srv.token}"); srv.serve_forever()
     return 0
