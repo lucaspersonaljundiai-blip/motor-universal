@@ -1,0 +1,124 @@
+{
+ "quando": "2026-12-09 12:16:19",
+ "linha_do_tempo": [
+  {
+   "evento": "motor_morto_a_forca",
+   "executor_orfao_vivo_antes": true,
+   "t": 5.9
+  },
+  {
+   "evento": "estado_final",
+   "estado": "awaiting_audit",
+   "t": 112.1
+  }
+ ],
+ "tarefa": [
+  {
+   "key": "CALC",
+   "state": "awaiting_audit",
+   "executor": "claude-code",
+   "attempts": 4
+  }
+ ],
+ "tentativas": [
+  {
+   "id": 1,
+   "task_id": 1,
+   "executor": "claude-code",
+   "strategy": 0,
+   "started": 1796829282.0087864,
+   "ended": 1796829301.478772,
+   "outcome": "falha",
+   "fingerprint": "e5502508f3df",
+   "ws_hash": "8d8f3a1ce8f58b4ddf6bdb02bba2cbcf775ee469da301dae1449e27fc9a971fe",
+   "detalhe": "attribute 'div'\\n\\n======================================================================\\nERROR: test_div_zero (test_calc.T.test_div_zero)\\n----------------------------------------------------------------------\\nTraceback (most recent call last):\\n  File \\\"<caminho>\", line 7, in test_div_zero\\n    with self.assertRaises(ZeroDivisionError) as c: calc.div(1, 0)\\n                                                    ^^^^^^^^\\nAttributeError: module 'calc' has no attribute 'div'\\n\\n----------------------------------------------------------------------\\nRan 4 tests in 0.006s\\n\\nFAILED (errors=2)\\n\"}"
+  },
+  {
+   "id": 2,
+   "task_id": 1,
+   "executor": "claude-code",
+   "strategy": 1,
+   "started": 1796829306.7965376,
+   "ended": 1796829331.445211,
+   "outcome": "falha",
+   "fingerprint": "e5502508f3df",
+   "ws_hash": "8d8f3a1ce8f58b4ddf6bdb02bba2cbcf775ee469da301dae1449e27fc9a971fe",
+   "detalhe": "attribute 'div'\\n\\n======================================================================\\nERROR: test_div_zero (test_calc.T.test_div_zero)\\n----------------------------------------------------------------------\\nTraceback (most recent call last):\\n  File \\\"<caminho>\", line 7, in test_div_zero\\n    with self.assertRaises(ZeroDivisionError) as c: calc.div(1, 0)\\n                                                    ^^^^^^^^\\nAttributeError: module 'calc' has no attribute 'div'\\n\\n----------------------------------------------------------------------\\nRan 4 tests in 0.002s\\n\\nFAILED (errors=2)\\n\"}"
+  },
+  {
+   "id": 3,
+   "task_id": 1,
+   "executor": "claude-code",
+   "strategy": 2,
+   "started": 1796829331.4636853,
+   "ended": 1796829349.0573466,
+   "outcome": "falha",
+   "fingerprint": "b08e6f22fce8",
+   "ws_hash": "e2de03f6492b2d46133b4bf38cbf92db3ba4a3a0f36a8d9b385237801153013d",
+   "detalhe": "=============================================================\\nFAIL: test_div_zero (test_calc.T.test_div_zero)\\n----------------------------------------------------------------------\\nTraceback (most recent call last):\\n  File \\\"<caminho>\", line 8, in test_div_zero\\n    self.assertIn(\\\"divisao por zero proibida\\\", str(c.exception))\\n    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\\nAssertionError: 'divisao por zero proibida' not found in 'division by zero'\\n\\n----------------------------------------------------------------------\\nRan 4 tests in 0.003s\\n\\nFAILED (failures=1)\\n\"}"
+  },
+  {
+   "id": 4,
+   "task_id": 1,
+   "executor": "claude-code",
+   "strategy": 1,
+   "started": 1796829349.0760167,
+   "ended": 1796829375.6822708,
+   "outcome": "ok",
+   "fingerprint": "",
+   "ws_hash": "84ca0914b689d2a2c5a3eec1c8dd9efcdb89a90902119a65bf5eb29c36e7a651",
+   "detalhe": "{\"problems\": [], \"tail\": \"....\\n----------------------------------------------------------------------\\nRan 4 tests in 0.001s\\n\\nOK\\n\"}"
+  }
+ ],
+ "eventos": [
+  {
+   "kind": "orphan_killed",
+   "data": "{\"pid\": 8444}"
+  },
+  {
+   "kind": "recovered",
+   "data": "{\"reason\": \"lease expirada\"}"
+  },
+  {
+   "kind": "executor_unavailable",
+   "data": "{\"name\": \"codex\", \"why\": \"4:42 PM.\\nERROR: You\\u2019ve hit your usage limit. Upgrade to Pro (http<caminho> visit http<caminho> to purchase more credits or try again at Dec 12th, 2026 4:42 PM.\", \"secs\": 900}"
+  }
+ ],
+ "auditorias": [],
+ "ocorrencias": [
+  {
+   "kind": "ERRO",
+   "descr": "Tarefa CALC: testes reprovados",
+   "owner": "None",
+   "state": "in_progress"
+  },
+  {
+   "kind": "PENDENCIA",
+   "descr": "codex indisponível (limite de uso/cota): 4:42 PM.\nERROR: You’ve hit your usage limit. Upgrade to Pro (http<caminho> visit http<caminho> to purchase more credits",
+   "owner": "motor",
+   "state": "open"
+  },
+  {
+   "kind": "PENDENCIA",
+   "descr": "Estagnação: tentativa sem nenhuma mudança real no workspace",
+   "owner": "None",
+   "state": "open"
+  },
+  {
+   "kind": "ERRO",
+   "descr": "Tarefa CALC: testes reprovados",
+   "owner": "None",
+   "state": "in_progress"
+  },
+  {
+   "kind": "PENDENCIA",
+   "descr": "Auditoria independente indisponível para CALC; aprovação mantida pendente",
+   "owner": "None",
+   "state": "open"
+  }
+ ],
+ "aprovacoes_pendentes": [],
+ "testes_do_projeto_final": "....\n----------------------------------------------------------------------\nRan 4 tests in 0.001s\n\nOK\n",
+ "calc_py_existe": true,
+ "orfao_encerrado": true
+}

@@ -6,7 +6,7 @@ Estados de tarefa: ready -> running -> (ready | blocked | awaiting_audit | await
 from __future__ import annotations
 import hashlib, json, os, re, socket, time, uuid
 
-from . import issues, planner, security, vcs, watchdog
+from . import issues, planner, security, states, vcs, watchdog
 from .adapters import run_monitored
 from .resources import Budget
 
@@ -74,10 +74,16 @@ class Engine:
         m = self.db.one("SELECT * FROM missions WHERE state='active' ORDER BY id LIMIT 1")
         if not m:
             return "sem-missão"
+        waiting = False
         for t in self.db.rows("SELECT * FROM tasks WHERE mission_id=? AND state IN ('awaiting_audit','awaiting_push') ORDER BY prio", (m["id"],)):
-            self._finalize(t) if t["state"] == "awaiting_push" else self._audit_stage(t, retry=True)
-            return "finalizando"
+            r = self._finalize(t) if t["state"] == "awaiting_push" else self._audit_stage(t, retry=True)
+            if r in ("auditoria-pendente", "publicacao-pendente", "commit-falhou", "auditoria-inconclusiva"):
+                waiting = True          # depende de recurso externo: segue com as tarefas independentes
+                continue
+            return r
         ready = planner.ready_tasks(self.db, m["id"])
+        if not ready and waiting:
+            return "pendente-externo"
         if not ready:
             if self.db.one("SELECT id FROM tasks WHERE mission_id=? AND state='blocked_human'", (m["id"],)):
                 return "aguardando-humano"        # há pendência humana; independentes já foram esgotadas
@@ -88,7 +94,7 @@ class Engine:
         last = ""
         for _ in range(max_steps):
             last = self.step()
-            if last in ("pausado", "emergência", "limite", "sem-missão", "ocioso", "aguardando-humano"):
+            if last in ("pausado", "emergência", "limite", "sem-missão", "ocioso", "aguardando-humano", "pendente-externo"):
                 break
             time.sleep(sleep)
         return last
@@ -113,11 +119,22 @@ class Engine:
                 pass
         return "\n".join(parts)
 
+    def _available(self, a):
+        until = self.db.get_ctl(f"unavail:{a.name}")
+        return a.available() and not (until and float(until) > time.time())
+
+    def _mark_unavailable(self, name, why):
+        secs = self.cfg.get("quota_backoff", 1800)
+        self.db.set_ctl(f"unavail:{name}", str(time.time() + secs)); self.db.event("executor_unavailable", None, name=name, why=why, secs=secs)
+        issues.open_issue(self.db, "PENDENCIA", f"{name} indisponível (limite de uso/cota): {why[:160]}", "alta", None,
+                          fingerprint=f"quota-{name}", owner="motor",
+                          criteria="Cota restabelecida; o motor volta a usar o agente sozinho após o período de espera.")
+
     def pick_executor(self, task, spec):
         fails = {}
         for a in self.db.rows("SELECT executor, COUNT(*) n FROM attempts WHERE task_id=? AND outcome!='ok' GROUP BY executor", (task["id"],)):
             fails[a["executor"]] = a["n"]
-        cands = [a for a in self.registry.values() if a.can("code") and a.available()]
+        cands = [a for a in self.registry.values() if a.can("code") and self._available(a)]
         if not cands:
             return None
         hint = spec.get("executor")
@@ -131,6 +148,8 @@ class Engine:
         ex = self.pick_executor(task, spec)
         if ex is None:
             watchdog.release(self.db, task["id"], self.owner, "ready")
+            if any(a.can("code") and a.available() for a in self.registry.values()):
+                return "executor-indisponivel"      # só em espera de cota: volta sozinho; não é pedido humano
             issues.open_issue(self.db, "PENDENCIA", "Nenhum executor de código disponível", "alta", task["id"],
                               fingerprint="no-executor", criteria="Ao menos um adaptador com capacidade 'code' disponível.")
             issues.request_human(self.db, "credencial", "Nenhum executor disponível: instalar/autenticar um agente",
@@ -167,6 +186,11 @@ class Engine:
             watchdog.checkpoint(self.db, task["id"], note="interrompida por controle humano", output=out[-2000:], ws_hash=ws_hash)
             watchdog.release(self.db, task["id"], self.owner, "ready")
             return "interrompida"
+        if not res.ok and not res.killed and states.is_quota(out):
+            self._mark_unavailable(ex.name, out.strip()[-200:])
+            watchdog.checkpoint(self.db, task["id"], note="executor sem cota; tarefa devolvida à fila", ws_hash=ws_hash)
+            watchdog.release(self.db, task["id"], self.owner, "ready")
+            return "executor-indisponivel"          # não gasta tentativa; outro executor/espera
         if res.killed in ("permissao", "autenticacao"):
             # não é falha do executor nem tentativa gasta: depende de ação humana. Registra e segue com as independentes.
             what = "pediu permissão" if res.killed == "permissao" else "falhou na autenticação"
@@ -269,7 +293,7 @@ class Engine:
     def pick_auditor(self, task):
         executor = task.get("executor")
         ex_vendor = getattr(self.registry.get(executor), "capabilities", {}).get("vendor") if executor in self.registry else None
-        c = [a for a in self.registry.values() if a.can("audit") and a.available() and a.name != executor]
+        c = [a for a in self.registry.values() if a.can("audit") and self._available(a) and a.name != executor]
         if not c:
             return None
         bad = {r["auditor"]: r["n"] for r in self.db.rows(
@@ -296,9 +320,11 @@ class Engine:
                   "Verifique requisito atendido, testes não manipulados e ausência de regressão/segredos. "
                   "Primeira linha OBRIGATÓRIA: 'VEREDITO: APROVADO' ou 'VEREDITO: REPROVADO', depois as justificativas.")
         h0 = security.tree_hash(self.workdir)
-        res = aud.run(prompt, self.workdir, security.clean_env(), 900, None, None)
+        res = aud.run(prompt, self.workdir, security.clean_env(), self.cfg.get("audit_timeout", 900), None, None, mode="audit")
         self.budget.record(task["id"], aud.name, res.cost, res.seconds)
         notes = security.redact(res.output)
+        if not res.ok and states.is_quota(notes):
+            self._mark_unavailable(aud.name, notes.strip()[-200:])
         first = next((l for l in notes.splitlines() if l.strip()), "").strip().upper()
         tampered = security.tree_hash(self.workdir) != h0
         if not res.ok or tampered:

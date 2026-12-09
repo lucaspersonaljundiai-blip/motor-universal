@@ -37,3 +37,11 @@ Lacuna nova: encerramento de órfão por PID pode, em tese, atingir PID reutiliz
 
 ## Bloqueios humanos registrados (estado)
 Pendentes: aprovar a política de permissões; baixar o binário nativo do Claude Code; login do Claude, instalação do Codex e chave DeepSeek. Executores/auditores reais seguem não operacionais ⇒ prova real (P3) bloqueada; tarefas independentes continuam.
+
+## Estado das integrações reais (2026-12-09)
+| Agente | Instalado | Autenticado | Operacional | Observação |
+|---|---|---|---|---|
+| Claude Code 2.1.337 | sim | sim (login existente) | **sim, provado** | executou missão real |
+| Codex 0.174 | sim | sim | **não agora** | limite de uso até 12/12/2026 16:42 |
+| DeepSeek | não | sem chave | não | opcional |
+Prova real completa (auditoria independente + troca de executor + commit pós-auditoria) depende da cota do Codex ou de uma chave DeepSeek.

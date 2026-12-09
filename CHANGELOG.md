@@ -25,3 +25,10 @@ Autonomia sem comando de retomada (complemento da missão):
 - `motor/policy.py` + `docs/permissions.proposed.json`: política consolidada **proposta**, validador (sem bypass/irrestrito/fora do repo/push em main), aprovação única válida enquanto o hash não mudar. Não instalada.
 - Corrigido bug de design: sinal "aguardando-humano" encerrava o laço antes das tarefas independentes.
 - 75 testes (19 novos).
+
+## 0.4.0-alpha — 2026-12-09
+- Executores reais: detecção automática de Claude Code e Codex já instalados (`motor detect`, grava `state/adapters.local.json`, ignorado pelo git; nenhum caminho pessoal no repositório). Modo de auditoria somente leitura por CLI (`audit_argv`).
+- Cota/limite de uso é condição própria: agente fica indisponível por um período, sem gastar tentativa e sem pedido humano; volta sozinho.
+- Corrigido bug: tarefa em `awaiting_audit/awaiting_push` bloqueava as independentes (starvation). Agora segue as demais e sinaliza `pendente-externo`.
+- Missão REAL com Claude Code (`realtests/real_mission.py`, evidência em `evidence/`): morte brusca do motor, recuperação autônoma, correção automática em 4 tentativas.
+- 79 testes (4 novos). **Auditoria independente real e troca Claude<->Codex reais seguem pendentes** (Codex sem cota até 12/12; DeepSeek sem chave).

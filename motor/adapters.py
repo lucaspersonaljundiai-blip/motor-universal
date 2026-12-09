@@ -91,21 +91,23 @@ class Adapter:
     def can(self, cap: str) -> bool: return bool(self.capabilities.get(cap))
     def describe(self):
         return {"name": self.name, "available": self.available(), **self.capabilities}
-    def run(self, prompt, cwd, env=None, timeout=900, on_activity=None, should_stop=None, on_start=None) -> Result:
+    def run(self, prompt, cwd, env=None, timeout=900, on_activity=None, should_stop=None, on_start=None, mode="exec") -> Result:
         raise NotImplementedError
 
 
 class CommandAdapter(Adapter):
     """Agente de linha de comando (Claude Code, Codex, ...). Prompt via stdin."""
-    def __init__(self, name, argv, capabilities, vendor=""):
+    def __init__(self, name, argv, capabilities, vendor="", audit_argv=None):
         self.name, self.argv, self.capabilities, self.vendor = name, list(argv), capabilities, vendor
+        self.audit_argv = list(audit_argv) if audit_argv else None      # modo somente leitura para auditoria
 
     def available(self):
         return shutil.which(self.argv[0]) is not None
 
-    def run(self, prompt, cwd, env=None, timeout=900, on_activity=None, should_stop=None, on_start=None):
-        exe = shutil.which(self.argv[0]) or self.argv[0]     # resolve .cmd/.exe no Windows (npm instala shims .cmd)
-        argv = [exe, *self.argv[1:]]
+    def run(self, prompt, cwd, env=None, timeout=900, on_activity=None, should_stop=None, on_start=None, mode="exec"):
+        base = self.audit_argv if (mode == "audit" and self.audit_argv) else self.argv
+        exe = shutil.which(base[0]) or base[0]     # resolve .cmd/.exe no Windows (npm instala shims .cmd)
+        argv = [exe, *base[1:]]
         return run_monitored(argv, cwd, env or security.clean_env(), prompt, timeout, on_activity, should_stop,
                              shell=exe.lower().endswith((".cmd", ".bat")), on_start=on_start)
 
@@ -122,7 +124,7 @@ class DeepSeekAdapter(Adapter):
     def available(self):
         return credentials.has("DEEPSEEK_API_KEY")
 
-    def run(self, prompt, cwd=None, env=None, timeout=300, on_activity=None, should_stop=None, on_start=None):
+    def run(self, prompt, cwd=None, env=None, timeout=300, on_activity=None, should_stop=None, on_start=None, mode="exec"):
         key = credentials.get("DEEPSEEK_API_KEY")
         if not key:
             return Result(False, "credencial ausente")
@@ -151,14 +153,45 @@ def default_registry():
     ]
 
 
+def detect_installed():
+    """Detecta CLIs oficiais já instalados (Claude Code, Codex) e devolve entradas de configuração.
+    Usa os instaladores oficiais existentes e o login existente: não baixa nada e não lê credenciais."""
+    import glob
+    la = os.environ.get("LOCALAPPDATA", "")
+    def newest(patterns):
+        found = [p for pat in patterns for p in glob.glob(pat)]
+        return max(found, key=os.path.getmtime) if found else None
+    cl = newest([os.path.join(la, "Claude-Data", "*", "claude-code", "*", "*", "claude.exe"),
+                 os.path.join(la, "AnthropicClaude", "**", "claude.exe")]) or shutil.which("claude")
+    cx = newest([os.path.join(la, "OpenAI", "Codex", "bin", "*", "codex.exe")]) or shutil.which("codex")
+    out = []
+    if cl:
+        out.append({"name": "claude-code", "argv": [cl, "-p", "--permission-mode", "acceptEdits", "--no-session-persistence"],
+                    "audit_argv": [cl, "-p", "--permission-mode", "plan", "--no-session-persistence"],
+                    "capabilities": {"code": True, "audit": True, "plan": True, "vendor": "anthropic", "tools": ["editar", "shell"],
+                                     "permissions": ["workspace"], "limits": "login existente do CLI oficial"}})
+    if cx:
+        base = [cx, "exec", "--skip-git-repo-check", "--ephemeral", "--color", "never"]
+        out.append({"name": "codex", "argv": [*base, "-s", "workspace-write", "-"], "audit_argv": [*base, "-s", "read-only", "-"],
+                    "capabilities": {"code": True, "audit": True, "plan": True, "vendor": "openai", "tools": ["editar", "shell"],
+                                     "permissions": ["workspace"], "limits": "login existente do CLI oficial"}})
+    return out
+
+
 def load_registry(config_path=None):
     """config/adapters.json pode adicionar agentes futuros sem tocar no código:
     [{"name":"x","argv":["x","run"],"capabilities":{"code":true,"vendor":"x"},"enabled":true}]"""
     reg = {a.name: a for a in default_registry()}
     if config_path and os.path.exists(config_path):
-        with open(config_path, encoding="utf-8") as fh:
-            for e in json.load(fh):
+        entries = []
+        for p in ([config_path] + [config_path.replace("adapters.json", "adapters.local.json"),
+                                    os.path.join(os.path.dirname(os.path.dirname(config_path)), "state", "adapters.local.json")]):
+            if os.path.exists(p):
+                with open(p, encoding="utf-8") as fh:
+                    entries += json.load(fh)
+        if True:
+            for e in entries:
                 if not e.get("enabled", True):
                     reg.pop(e["name"], None); continue
-                reg[e["name"]] = CommandAdapter(e["name"], e["argv"], e.get("capabilities", {}), e.get("vendor", ""))
+                reg[e["name"]] = CommandAdapter(e["name"], e["argv"], e.get("capabilities", {}), e.get("vendor", ""), e.get("audit_argv"))
     return reg

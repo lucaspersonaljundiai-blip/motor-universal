@@ -31,6 +31,7 @@ SCRIPTS = {
     "loginless.py": "import time\nprint('Not logged in - Please run /login', flush=True)\ntime.sleep(60)\n",
     # imprime o prompt e depois continua trabalhando (não deve ser interrompido)
     "chatty.py": "import time\nprint('Do you want to proceed? (y/n)', flush=True)\nfor i in range(8):\n    time.sleep(0.4); print('passo', i, flush=True)\nopen('out.txt','w').write('ok')\n",
+    "quota.py": "import sys\nprint(\"ERROR: You've hit your usage limit. Try again later.\")\nsys.exit(1)\n",
     "talker.py": "print('estou trabalhando muito')\n",
 }
 

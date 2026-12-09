@@ -21,6 +21,15 @@ def compile_patterns(extra=None):
     return {k: [re.compile(p) for p in v] for k, v in out.items()}
 
 
+QUOTA = [r"(?i)usage limit", r"(?i)rate[ _-]?limit", r"(?i)quota (?:exceeded|exhausted)",
+         r"(?i)credit balance (?:is )?too low", r"(?i)insufficient (?:credits|quota)", r"(?i)too many requests"]
+
+
+def is_quota(text, compiled=None):
+    """Executor/auditor sem cota agora: indisponível temporariamente (não é falha de código)."""
+    return any(__import__("re").search(p, text) for p in QUOTA)
+
+
 def classify_text(text, compiled):
     """'autenticacao' ou 'permissao' se a linha casar; senão None. Autenticação tem precedência."""
     for k in ("autenticacao", "permissao"):

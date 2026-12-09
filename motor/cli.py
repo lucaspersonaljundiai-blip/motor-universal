@@ -19,7 +19,7 @@ def build(args):
 
 def main(argv=None):
     ap = argparse.ArgumentParser("motor")
-    ap.add_argument("cmd", choices=["mission", "run", "status", "audit", "pause", "resume", "adapters", "serve", "doctor", "daemon"])
+    ap.add_argument("cmd", choices=["mission", "run", "status", "audit", "pause", "resume", "adapters", "serve", "doctor", "daemon", "detect"])
     ap.add_argument("arg", nargs="?")
     ap.add_argument("--db", default=os.environ.get("MOTOR_DB", os.path.join(ROOT, "state", "motor.db")))
     ap.add_argument("--workdir", default=os.getcwd())
@@ -41,8 +41,15 @@ def main(argv=None):
             r = eng.step()
             if r == "ocioso" and a.exit_when_idle:
                 return 0
-            if r in ("ocioso", "sem-missão", "pausado", "emergência", "limite", "aguardando", "sem-executor", "auditoria-pendente", "aguardando-humano"):
+            if r in ("ocioso", "sem-missão", "pausado", "emergência", "limite", "aguardando", "sem-executor", "auditoria-pendente", "aguardando-humano", "pendente-externo", "executor-indisponivel"):
                 time.sleep(a.poll)
+    elif a.cmd == "detect":
+        found = adapters.detect_installed()
+        p = os.path.join(ROOT, "state", "adapters.local.json")      # state/ é ignorado pelo git: caminhos locais não vão ao GitHub
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump(found, fh, indent=1)
+        print(f"detectados: {[f['name'] for f in found]} -> state/adapters.local.json (não versionado)")
     elif a.cmd == "status":
         print(json.dumps(dashboard.snapshot(db, reg), ensure_ascii=False, indent=1, default=str))
     elif a.cmd == "audit":

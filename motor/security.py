@@ -132,7 +132,7 @@ def manifest_violations(engine_dir, manifest):
 
 
 SAFE_ENV_KEYS = ("PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "TEMP", "TMP", "HOME",
-                 "USERPROFILE", "LANG", "PYTHONIOENCODING", "WINDIR")
+                 "USERPROFILE", "LANG", "PYTHONIOENCODING", "WINDIR", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "COMPUTERNAME")
 
 
 def clean_env(extra=None):
