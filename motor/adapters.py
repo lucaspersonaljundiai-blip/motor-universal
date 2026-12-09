@@ -57,7 +57,7 @@ def run_monitored(argv, cwd, env, stdin_text=None, timeout=600, on_activity=None
         for line in proc.stdout:
             chunks.append(line)
             if on_activity:
-                on_activity("output")
+                on_activity("output", line)
     th = threading.Thread(target=pump, daemon=True); th.start()
     try:
         if stdin_text is not None:

@@ -70,6 +70,7 @@ class Engine:
             self.db.insert("approvals", kind="despesa", descr=reason, ts=time.time())
             return "limite"
         watchdog.recover(self.db)
+        self._unblock_human()
         m = self.db.one("SELECT * FROM missions WHERE state='active' ORDER BY id LIMIT 1")
         if not m:
             return "sem-missão"
@@ -78,6 +79,8 @@ class Engine:
             return "finalizando"
         ready = planner.ready_tasks(self.db, m["id"])
         if not ready:
+            if self.db.one("SELECT id FROM tasks WHERE mission_id=? AND state='blocked_human'", (m["id"],)):
+                return "aguardando-humano"        # há pendência humana; independentes já foram esgotadas
             return "ocioso" if not self.db.one("SELECT id FROM tasks WHERE mission_id=? AND state='running'", (m["id"],)) else "aguardando"
         return self.run_task(ready[0])
 
@@ -85,10 +88,19 @@ class Engine:
         last = ""
         for _ in range(max_steps):
             last = self.step()
-            if last in ("pausado", "emergência", "limite", "sem-missão", "ocioso"):
+            if last in ("pausado", "emergência", "limite", "sem-missão", "ocioso", "aguardando-humano"):
                 break
             time.sleep(sleep)
         return last
+
+    def _unblock_human(self):
+        """Tarefa em 'blocked_human' volta a 'ready' quando o pedido correspondente foi aprovado por humano."""
+        for t in self.db.rows("SELECT id FROM tasks WHERE state='blocked_human'"):
+            aid = self.db.get_ctl(f"human:{t['id']}")
+            a = self.db.one("SELECT state FROM approvals WHERE id=?", (int(aid),)) if aid else None
+            if a and a["state"].startswith("approved"):
+                self.db.cas("UPDATE tasks SET state='ready' WHERE id=? AND state='blocked_human'", (t["id"],))
+                self.db.set_ctl(f"human:{t['id']}", ""); self.db.event("human_unblocked", t["id"])
 
     # ---------- execução ----------
     def _instructions(self):
@@ -121,7 +133,8 @@ class Engine:
             watchdog.release(self.db, task["id"], self.owner, "ready")
             issues.open_issue(self.db, "PENDENCIA", "Nenhum executor de código disponível", "alta", task["id"],
                               fingerprint="no-executor", criteria="Ao menos um adaptador com capacidade 'code' disponível.")
-            self.db.insert("approvals", kind="credencial", descr="Nenhum executor disponível: instalar/autenticar um agente", ts=time.time())
+            issues.request_human(self.db, "credencial", "Nenhum executor disponível: instalar/autenticar um agente",
+                                 "sem executor de código operacional o motor não executa nenhuma tarefa", task["id"])
             return "sem-executor"
         prior = self.db.rows("SELECT * FROM attempts WHERE task_id=? ORDER BY id", (task["id"],))
         last_fail = [a for a in prior if a["outcome"] != "ok"]
@@ -135,7 +148,9 @@ class Engine:
         before = security.file_hashes(self.workdir)
         ttl = self.cfg.get("lease_ttl", watchdog.LEASE_TTL)
         mon = watchdog.Monitor(self.db, task["id"], self.owner, self.workdir, spec.get("quiet_allowance", 0),
-                               self.cfg["stall_after"], self.cfg["check_interval"], lease_ttl=ttl, heartbeat=self.heartbeat_path)
+                               self.cfg["stall_after"], self.cfg["check_interval"], lease_ttl=ttl, heartbeat=self.heartbeat_path,
+                               patterns=self.cfg.get("patterns"), grace=self.cfg.get("grace", 20),
+                               no_progress_after=self.cfg.get("no_progress_after", 1800), no_progress_kill=self.cfg.get("no_progress_kill"))
         mon.start()
         t0 = time.time()
         res = ex.run(prompt, self.workdir, security.clean_env(), self.cfg["executor_timeout"], mon.on_activity, mon.should_stop,
@@ -152,6 +167,15 @@ class Engine:
             watchdog.checkpoint(self.db, task["id"], note="interrompida por controle humano", output=out[-2000:], ws_hash=ws_hash)
             watchdog.release(self.db, task["id"], self.owner, "ready")
             return "interrompida"
+        if res.killed in ("permissao", "autenticacao"):
+            # não é falha do executor nem tentativa gasta: depende de ação humana. Registra e segue com as independentes.
+            what = "pediu permissão" if res.killed == "permissao" else "falhou na autenticação"
+            aid = issues.request_human(self.db, res.killed, f"[{task['key']}] executor {ex.name} {what}: {mon.reason_line}"[:300],
+                                       "a operação ficou parada aguardando decisão/credencial que só Lucas pode dar", task["id"])
+            self.db.set_ctl(f"human:{task['id']}", str(aid))
+            watchdog.checkpoint(self.db, task["id"], note=f"aguardando humano ({res.killed})", output=out[-2000:], ws_hash=ws_hash)
+            watchdog.release(self.db, task["id"], self.owner, "blocked_human")
+            return "bloqueada-humano"          # a tarefa parou; o laço segue com as independentes
         if res.killed:
             problems.append(f"executor encerrado: {res.killed}")
         elif not res.ok:

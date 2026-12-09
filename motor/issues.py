@@ -43,6 +43,25 @@ def resolve(db, issue_id, evidence_id):
     set_state(db, issue_id, "resolved", f"evidência {evidence_id}")
 
 
+def request_human(db, kind, descr, why, task_id=None):
+    """Autorização humana indispensável: registra pedido (com justificativa objetiva) + pendência dona 'lucas'.
+    Deduplica pedidos pendentes idênticos. O motor segue com as tarefas independentes; não bloqueia o laço."""
+    ex = db.one("SELECT id FROM approvals WHERE state='pending' AND kind=? AND descr=?", (kind, descr))
+    if ex:
+        return ex["id"]
+    aid = db.insert("approvals", kind=kind, descr=f"{descr} | justificativa: {why}", state="pending", ts=time.time())
+    db.exec("UPDATE approvals SET descr=? WHERE id=?", (descr, aid))   # chave de dedupe = descr limpa
+    open_issue(db, "PENDENCIA", f"Aguardando autorização humana ({kind}): {descr}. Justificativa: {why}", "alta", task_id,
+               owner="lucas", fingerprint=f"human-{kind}-{descr}"[:200],
+               criteria="Aprovação humana registrada em approvals (aprovada por Lucas).")
+    return aid
+
+
+def approve(db, approval_id, by="lucas"):
+    """Somente ação humana (CLI/painel autenticado) chama isto; o motor nunca aprova pedidos próprios."""
+    db.exec("UPDATE approvals SET state=? WHERE id=? AND state='pending'", (f"approved:{by}", approval_id))
+
+
 def open_mandatory(db):
     return db.rows("SELECT * FROM issues WHERE mandatory=1 AND state IN ('open','in_progress','blocked') ORDER BY priority,id")
 

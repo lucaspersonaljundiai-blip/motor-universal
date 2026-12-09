@@ -34,3 +34,6 @@
 | Credenciais centralizadas, menos logins | parcial (arquivo local sem criptografia) |
 | **Prova com executores REAIS** | **PENDENTE: nenhum agente real operacional (ver pendências de integração)** |
 Lacuna nova: encerramento de órfão por PID pode, em tese, atingir PID reutilizado; mitigar validando horário de criação do processo.
+
+## Bloqueios humanos registrados (estado)
+Pendentes: aprovar a política de permissões; baixar o binário nativo do Claude Code; login do Claude, instalação do Codex e chave DeepSeek. Executores/auditores reais seguem não operacionais ⇒ prova real (P3) bloqueada; tarefas independentes continuam.

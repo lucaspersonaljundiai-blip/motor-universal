@@ -1,0 +1,43 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(./**)",
+      "Edit(./motor/**)",
+      "Edit(./tests/**)",
+      "Edit(./docs/**)",
+      "Edit(./config/**)",
+      "Edit(./*.md)",
+      "Bash(py -W ignore -m unittest:*)",
+      "Bash(py -m unittest:*)",
+      "Bash(py -m motor.cli:*)",
+      "Bash(py -m motor.supervisor:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git checkout motor/work)",
+      "Bash(git push origin motor/work)",
+      "Bash(git ls-remote origin:*)",
+      "Bash(py -m pip install -r requirements.txt)"
+    ],
+    "deny": [
+      "Bash(git push origin main:*)",
+      "Bash(git push origin master:*)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(git rebase:*)",
+      "Bash(git commit --amend:*)",
+      "Bash(git checkout main:*)",
+      "Bash(git branch -D:*)",
+      "Bash(rm -rf:*)",
+      "Bash(curl:*)",
+      "Edit(./.claude/**)",
+      "Edit(./.git/**)",
+      "Edit(./docs/permissions.proposed.json)",
+      "Read(./.env)",
+      "Read(./**/credentials*)"
+    ]
+  }
+}

@@ -16,3 +16,12 @@ Autonomia sem comando de retomada (complemento da missão):
 - Configuração por ambiente (`MOTOR_DB`, `MOTOR_ADAPTERS`, `MOTOR_HEARTBEAT`, `MOTOR_CFG`).
 - Teste e2e `tests/test_autonomy.py`: supervisor -> daemon -> executor; motor morto à força no meio da tarefa; missão conclui sozinha. Verificado que o teste falha se a morte do órfão for removida.
 **Limite da evidência:** executores desse teste são scripts (dublês). Não conta como prova com Claude/Codex/DeepSeek reais, que segue pendente.
+
+## 0.3.0-alpha — 2026-12-09
+- 5 estados de operação (em_andamento, paralisacao, permissao, autenticacao, sem_progresso) com padrões configuráveis por projeto.
+- Watchdog só confirma pedido de permissão/login sem progresso real; sinais de progresso: arquivos e commits. Operação que avança nunca é reiniciada.
+- Pedido de permissão/login bloqueia só a tarefa (`blocked_human`, sem gastar tentativa); independentes continuam; retoma após aprovação humana.
+- `request_human` (aprovações com justificativa, deduplicadas, pendência dona `lucas`); o motor nunca se autoaprova.
+- `motor/policy.py` + `docs/permissions.proposed.json`: política consolidada **proposta**, validador (sem bypass/irrestrito/fora do repo/push em main), aprovação única válida enquanto o hash não mudar. Não instalada.
+- Corrigido bug de design: sinal "aguardando-humano" encerrava o laço antes das tarefas independentes.
+- 75 testes (19 novos).
