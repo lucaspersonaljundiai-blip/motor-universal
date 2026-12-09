@@ -14,27 +14,26 @@ PY = sys.executable
 EXISTS = lambda f: f'"{PY}" -c "import os,sys;sys.exit(0 if os.path.exists(\'{f}\') else 1)"'
 
 TASKS = [
-    {"key": "CRED", "title": "Credenciais fora do Windows falham fechadas",
-     "prompt": ("Em motor/credentials.py, fora do Windows (IS_NT falso) a funcao put() hoje grava texto puro. Mude para falhar fechado: "
-                "levantar OSError('sem criptografia nesta plataforma') a menos que a variavel de ambiente MOTOR_ALLOW_PLAINTEXT seja '1'; "
-                "no Windows nada muda. Crie tests/test_dev_credentials_posix.py com testes unittest que simulam IS_NT=False via monkeypatch de "
-                "motor.credentials.IS_NT e usam MOTOR_HOME temporario, cobrindo: falha por padrao, sucesso com MOTOR_ALLOW_PLAINTEXT=1, e que "
-                "get() continua funcionando. Nao altere outros arquivos. Ao terminar responda apenas: FEITO"),
-     "test_cmd": f'"{PY}" -m unittest tests.test_dev_credentials_posix', "allowed_paths": ["motor/credentials.py", "tests/test_dev_credentials_posix.py"],
-     "prio": 1, "deps": [], "reqs": ["CRED"]},
     {"key": "PGPORT", "title": "Auditoria de portabilidade SQL para PostgreSQL",
      "prompt": ("Procure em motor/*.py construcoes SQL especificas de SQLite fora do ramo sqlite de motor/db.py (INSERT OR, REPLACE INTO, "
                 "datetime('now'), strftime, GLOB, PRAGMA, AUTOINCREMENT fora do schema, LIMIT com ?). Corrija o que achar mantendo o comportamento "
-                "no SQLite. Crie tests/test_dev_pg_portability.py com um teste que le motor/*.py e falha se encontrar essas construcoes. "
-                "Nao altere testes existentes. Ao terminar responda apenas: FEITO"),
+                "no SQLite. Crie tests/test_dev_pg_portability.py com um teste que le motor/*.py e falha se encontrar essas construcoes "
+                "(ignorando motor/db.py). Nao altere testes existentes. Ao terminar responda apenas: FEITO"),
      "test_cmd": f'"{PY}" -m unittest tests.test_dev_pg_portability', "allowed_paths": ["motor/*.py", "tests/test_dev_pg_portability.py"],
-     "prio": 2, "deps": [], "reqs": ["PGPORT"]},
-    {"key": "CREDDOC", "title": "Documentar credenciais por plataforma",
-     "prompt": ("Crie docs/CREDENTIALS.md (portugues) explicando: Windows usa DPAPI; fora do Windows put() falha fechado a menos que "
-                "MOTOR_ALLOW_PLAINTEXT=1 (texto puro, so para desenvolvimento); variavel de ambiente tem precedencia; nunca no repositorio. "
-                "Nao altere outros arquivos. Ao terminar responda apenas: FEITO"),
-     "test_cmd": f'"{PY}" -c "import sys;t=open(\'docs/CREDENTIALS.md\',encoding=\'utf-8\').read();sys.exit(0 if \'MOTOR_ALLOW_PLAINTEXT\' in t and \'DPAPI\' in t else 1)"',
-     "allowed_paths": ["docs/CREDENTIALS.md"], "prio": 3, "deps": ["CRED"], "reqs": ["CREDDOC"]},
+     "prio": 1, "deps": [], "reqs": ["PGPORT"]},
+    {"key": "ACTEDGE", "title": "Testes de borda do modulo activity",
+     "prompt": ("Leia motor/activity.py e crie tests/test_dev_activity_edge.py (unittest) com testes de borda que nao existem ainda: janela de tempo "
+                "zero, repositorio sem commits, banco sem tabelas de aprovacao vazias, e effective_progress com banco vazio. Use apenas a API "
+                "publica (snapshot, effective_progress, recent_writes, last_commit_age) e diretorios temporarios. Nao altere motor/ nem testes "
+                "existentes. Ao terminar responda apenas: FEITO"),
+     "test_cmd": f'"{PY}" -m unittest tests.test_dev_activity_edge', "allowed_paths": ["tests/test_dev_activity_edge.py"],
+     "prio": 2, "deps": [], "reqs": ["ACTEDGE"]},
+    {"key": "PGDOC", "title": "Documentar uso com PostgreSQL",
+     "prompt": ("Crie docs/POSTGRES.md (portugues) explicando como usar o motor com PostgreSQL: variavel MOTOR_DSN, necessidade do pacote psycopg "
+                "(instalado so via 'py -m motor.cli deps' com allowlist), traducao '?' para '%s', e o aviso honesto de que a execucao real contra "
+                "um servidor ainda nao foi testada. Nao altere outros arquivos. Ao terminar responda apenas: FEITO"),
+     "test_cmd": f'"{PY}" -c "import sys;t=open('docs/POSTGRES.md',encoding='utf-8').read();sys.exit(0 if 'MOTOR_DSN' in t and 'psycopg' in t else 1)"',
+     "allowed_paths": ["docs/POSTGRES.md"], "prio": 3, "deps": ["PGPORT"], "reqs": ["PGDOC"]},
 ]
 
 
@@ -67,7 +66,7 @@ def setup(home):
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--home", default=os.path.join(os.path.expanduser("~"), "motor-dev"))
+    ap = argparse.ArgumentParser(); ap.add_argument("--home", default=os.path.join(os.path.expanduser("~"), "motor-dev-2"))
     a = ap.parse_args()
     work, frozen, db = setup(a.home)
     env = {**os.environ, "PYTHONPATH": frozen, "MOTOR_DB": os.path.join(a.home, "motor-dev.db"), "MOTOR_HEARTBEAT": os.path.join(a.home, "heartbeat"),
