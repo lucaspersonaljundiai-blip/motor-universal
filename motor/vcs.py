@@ -49,7 +49,9 @@ def has_commits(repo):
     return subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True).returncode == 0
 
 
-FORBIDDEN_NAMES = (".env", "id_rsa", "credentials", ".pem", ".pfx", ".p12")
+import re as _re
+# Nomes de arquivos de DADOS sensíveis (código como credentials.py não entra: o conteúdo dele já é varrido por padrões)
+SENSITIVE_NAME = _re.compile(r"^(\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519).*|.*\.(pem|pfx|p12|key)|credentials(\.(json|txt|ya?ml|xml|ini|toml|csv|cfg))?)$", _re.I)
 
 
 def scan_pending(repo, remote="origin"):
@@ -68,7 +70,7 @@ def scan_pending(repo, remote="origin"):
     for line in diff.splitlines():
         if line.startswith("+++ b/"):
             cur = line[6:]
-            if any(cur.lower().endswith(x) or x in cur.lower().split("/")[-1] for x in FORBIDDEN_NAMES):
+            if SENSITIVE_NAME.match(cur.split("/")[-1]):
                 hits.append((cur, "arquivo_sensivel"))
         elif line.startswith("+") and not line.startswith("+++"):
             for kind in security.scan_text(line[1:]):

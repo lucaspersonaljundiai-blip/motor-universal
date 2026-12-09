@@ -97,8 +97,51 @@ class TaskDefinition(unittest.TestCase):
         self.assertEqual(security.scan_text(x), [])
 
     def test_write_task_xml_only_writes_a_file_and_prints_commands(self):
+        q = lambda: subprocess.run(["schtasks", "/Query", "/TN", guard.TASK_NAME], capture_output=True, text=True).returncode
+        antes = q()                                                      # a tarefa pode já ter sido instalada pelo Lucas
         d = tempfile.mkdtemp(); out, cmds = guard.write_task_xml("C:/proj", os.path.join(d, "t.xml"))
         self.assertTrue(os.path.exists(out))
         self.assertTrue(cmds["instalar"].startswith("schtasks /Create")); self.assertIn("/Delete", cmds["remover"])
-        r = subprocess.run(["schtasks", "/Query", "/TN", guard.TASK_NAME], capture_output=True, text=True)
-        self.assertNotEqual(r.returncode, 0, "o teste nunca deve instalar a tarefa")
+        self.assertEqual(q(), antes, "gerar o XML nunca deve instalar nem remover a tarefa")
+
+
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        from motor import release
+        self.rel = release
+        self.repo = tempfile.mkdtemp(); self.st = tempfile.mkdtemp()
+        g = lambda *a: subprocess.run(["git", "-C", self.repo, *a], capture_output=True, check=True)
+        g("init", "-q"); g("config", "user.email", "t@t"); g("config", "user.name", "t")
+        os.makedirs(os.path.join(self.repo, "motor")); open(os.path.join(self.repo, "motor", "a.py"), "w").write("V=1\n")
+        g("add", "-A"); g("commit", "-qm", "c1"); self.g = g
+
+    def test_release_contains_only_committed_content(self):
+        open(os.path.join(self.repo, "motor", "a.py"), "w").write("V=2 # nao commitado\n")
+        open(os.path.join(self.repo, "novo.py"), "w").write("x")
+        short, path = self.rel.create(self.repo, self.st)
+        self.assertEqual(open(os.path.join(path, "motor", "a.py")).read(), "V=1\n")
+        self.assertFalse(os.path.exists(os.path.join(path, "novo.py")))
+        self.assertEqual(self.rel.current(self.st), (short, path))
+
+    def test_new_commit_gives_new_release_and_old_stays(self):
+        s1, p1 = self.rel.create(self.repo, self.st)
+        open(os.path.join(self.repo, "motor", "a.py"), "w").write("V=3\n"); self.g("commit", "-qam", "c2")
+        s2, p2 = self.rel.create(self.repo, self.st)
+        self.assertNotEqual(s1, s2); self.assertTrue(os.path.isdir(p1)); self.assertEqual(self.rel.current(self.st)[0], s2)
+
+    def test_no_release_means_none(self):
+        self.assertEqual(self.rel.current(self.st), (None, None))
+
+    def test_guard_env_uses_release_and_swaps_daemon_on_new_version(self):
+        s1, p1 = self.rel.create(self.repo, self.st)
+        tmp = tempfile.mkdtemp(); script = os.path.join(tmp, "d.py"); open(script, "w").write(SLEEPER)
+        g = guard.Guard([PY, script], tmp, state_dir=self.st, db_path=os.path.join(self.st, "m.db"))
+        self.addCleanup(lambda: g.stop_daemon("teste"))
+        self.assertEqual(g.run_once(), "iniciado"); self.assertEqual(g.release_id, s1)
+        self.assertTrue(g.build_env()["PYTHONPATH"].startswith(p1))
+        old = g.proc.pid
+        open(os.path.join(self.repo, "motor", "a.py"), "w").write("V=4\n"); self.g("commit", "-qam", "c3")
+        s2, _ = self.rel.create(self.repo, self.st)
+        open(g.heartbeat, "w").write("x")
+        self.assertEqual(g.run_once(), "atualizado"); self.assertNotEqual(g.proc.pid, old); self.assertEqual(g.release_id, s2)
+        self.assertIn("nova_versao", open(g.log_path).read())

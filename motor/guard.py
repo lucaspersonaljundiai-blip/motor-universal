@@ -8,7 +8,7 @@ A cada `interval` (60 s): confere o daemon do motor (processo vivo + heartbeat r
 from __future__ import annotations
 import argparse, os, subprocess, sys, time
 
-from . import sandbox
+from . import release, sandbox
 from .adapters import kill_pid_tree
 from .db import Db
 
@@ -44,7 +44,7 @@ class Guard:
         self.lock_path = os.path.join(self.state, "guard.lock")
         self.log_path = os.path.join(self.state, "guard.log")
         self.hb_timeout, self.interval, self.clock = hb_timeout, interval, clock
-        self.proc = None; self.job = None; self.started_at = 0.0; self.restarts = 0
+        self.proc = None; self.job = None; self.started_at = 0.0; self.restarts = 0; self.release_id = None
 
     # ---- log / lock
     def log(self, event, **kv):
@@ -112,19 +112,39 @@ class Guard:
             self.log("daemon_encerrado", why=why, pid=self.proc.pid)
             self.proc = None
 
+    def build_env(self):
+        """Com release congelada: o daemon roda do código COMMITADO (PYTHONPATH), com estado compartilhado do repositório."""
+        env = os.environ.copy()
+        short, path = release.current(self.state)
+        self.release_id = short
+        if path:
+            env["PYTHONPATH"] = path + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+            env["MOTOR_DB"], env["MOTOR_HEARTBEAT"] = self.db_path, self.heartbeat
+            env.setdefault("MOTOR_ADAPTERS", os.path.join(ROOT, "config", "adapters.json"))
+        return env
+
     def start_daemon(self, reason):
         self.job = sandbox.JobObject(max_processes=512, max_memory_mb=16384)
-        self.proc = subprocess.Popen(self.command, cwd=self.workdir if os.path.isdir(self.workdir) else ROOT,
+        env = self.build_env()
+        cwd = self.workdir if os.path.isdir(self.workdir) else ROOT
+        self.proc = subprocess.Popen(self.command, cwd=cwd, env=env,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                      creationflags=NO_WINDOW)
         if self.job is not None:
             self.job.assign(self.proc)
         self.started_at = self.clock()
-        self.log("daemon_iniciado", reason=reason, pid=self.proc.pid)
+        self.log("daemon_iniciado", reason=reason, pid=self.proc.pid, release=self.release_id or "arvore")
 
     def run_once(self):
         """Uma verificação. Retorna: 'ok' | 'iniciado' | 'recuperado' | 'pausado' | 'emergencia'."""
         if self.running():
+            now_rel = release.current(self.state)[0]
+            if now_rel and now_rel != self.release_id:        # nova versão publicada: troca explícita e rastreável
+                self.log("nova_versao", de=self.release_id or "arvore", para=now_rel)
+                self.stop_daemon("atualizacao")
+                if (h := self.human_halt()):
+                    return h
+                self.start_daemon("atualizacao"); return "atualizado"
             if self.hb_age() > self.hb_timeout:
                 self.log("falha_detectada", tipo="heartbeat_obsoleto", idade=round(self.hb_age()))
                 self.stop_daemon("heartbeat")

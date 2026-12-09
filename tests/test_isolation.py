@@ -324,3 +324,18 @@ class ActivityTests(unittest.TestCase):
 
     def test_process_listing_exposes_names_only(self):
         for k in self.a.agent_processes(): self.assertTrue(k.endswith(".exe"))
+
+
+class SensitiveNames(unittest.TestCase):
+    def test_data_files_flagged_but_source_named_credentials_is_not(self):
+        flagged = (".env", ".env.local", "id_rsa", "id_ed25519.pub", "server.pem", "cert.pfx", "api.key", "credentials", "credentials.json",
+                   "Credentials.YAML", "credentials.toml", "sub/dir/credentials.csv")
+        ok = ("credentials.py", "credentials.md", "test_credentials.py", "environment.py", "keyboard.py", "monkey.txt", "pem.md")
+        for n in flagged: self.assertTrue(vcs.SENSITIVE_NAME.match(n.split("/")[-1]), n)
+        for n in ok: self.assertFalse(vcs.SENSITIVE_NAME.match(n), n)
+
+    def test_credentials_py_with_a_real_secret_inside_is_still_blocked(self):
+        e = Env(); self.addCleanup(e.cleanup); vcs.ensure_work_branch(e.ws, "motor/work")
+        os.makedirs(os.path.join(e.ws, "motor")); open(os.path.join(e.ws, "motor", "credentials.py"), "w").write("X = 'ghp_" + "h" * 36 + "'")
+        e.g("add", "-A"); e.g("commit", "-qm", "m")
+        self.assertIn("github_token", [k for _, k in vcs.scan_pending(e.ws)])
