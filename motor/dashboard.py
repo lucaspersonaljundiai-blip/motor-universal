@@ -1,7 +1,7 @@
 """Painel administrativo: stdlib http.server, apenas 127.0.0.1, token obrigatório nas ações.
 A pausa de Lucas grava paused=1; somente este painel (ação humana autenticada) grava paused=0."""
 from __future__ import annotations
-import html, json, secrets, threading
+import html, json, secrets, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -40,44 +40,93 @@ PAGE = """<!doctype html><meta charset=utf-8><title>Motor Universal</title>
 <style>body{font:14px system-ui;margin:20px;max-width:1000px}pre{background:#f4f4f4;padding:10px;overflow:auto}
 button{padding:8px 14px;margin:4px}.e{background:#c00;color:#fff}</style>
 <h1>Motor Universal</h1><div id=c>
-<button onclick="a('pause')">Pausar</button><button onclick="a('resume')">Retomar</button>
-<button class=e onclick="a('emergency')">EMERGÊNCIA</button></div>
+<button data-a="pause">Pausar</button><button data-a="resume">Retomar</button>
+<button class=e data-a="emergency">EMERGÊNCIA</button></div>
 <h3>Autorizações pendentes</h3><div id=ap></div><pre id=s>carregando…</pre>
-<script>const T=new URLSearchParams(location.search).get('token')||'';
-async function l(){const r=await fetch('/api/status?token='+T);const d=await r.json();document.getElementById('s').textContent=JSON.stringify(d,null,1);
+<script>const T=new URLSearchParams(location.search).get('token')||'';history.replaceState(null,'',location.pathname);let A='';const H=()=>({'X-Motor-Token':T}),HA=()=>{if(!A)A=prompt('Token de admin:')||'';return {'X-Motor-Admin':A}};
+async function l(){const r=await fetch('/api/status',{headers:H()});const d=await r.json();document.getElementById('s').textContent=JSON.stringify(d,null,1);
 const box=document.getElementById('ap');box.textContent='';for(const x of d.autorizacoes_pendentes){const p=document.createElement('div');p.textContent='#'+x.id+' ['+x.kind+'] '+x.descr+' ';
-for(const [lab,act] of [['Aprovar','approve'],['Rejeitar','reject']]){const b=document.createElement('button');b.textContent=lab;b.onclick=async()=>{await fetch('/api/'+act+'?id='+x.id+'&token='+T,{method:'POST'});l()};p.appendChild(b)}box.appendChild(p)}}
-async function a(x){await fetch('/api/'+x+'?token='+T,{method:'POST'});l()}l();setInterval(l,5000)</script>"""
+for(const [lab,act] of [['Aprovar','approve'],['Rejeitar','reject']]){const b=document.createElement('button');b.textContent=lab;b.onclick=async()=>{await fetch('/api/'+act+'?id='+x.id,{method:'POST',headers:HA()});l()};p.appendChild(b)}box.appendChild(p)}}
+async function a(x){await fetch('/api/'+x,{method:'POST',headers:HA()});l()}document.querySelectorAll('button[data-a]').forEach(b=>b.addEventListener('click',()=>a(b.dataset.a)));l();setInterval(l,5000)</script>"""
 
 
-def make_server(db, registry=None, port=8765, token=None, policy_path=None):
+def make_server(db, registry=None, port=8765, token=None, policy_path=None, admin_token=None, ttl=8 * 3600,
+                max_fail=5, lock_s=60, clock=time.time):
+    """Autenticação em camadas: (1) token de LEITURA (header X-Motor-Token; na query só para abrir a página) e
+    (2) token de ADMIN distinto, só por header, para toda ação que muda estado; (3) checagem de Host (anti DNS-rebinding)
+    e de Origin nas ações (anti CSRF); (4) bloqueio temporário após falhas; (5) expiração; (6) falhas auditadas."""
     token = token or secrets.token_urlsafe(16)
+    admin_token = admin_token or secrets.token_urlsafe(24)
+    st = {"fails": [], "locked_until": 0.0, "expires": clock() + ttl}
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a): pass
 
-        def _ok(self):
-            q = parse_qs(urlparse(self.path).query)
-            return secrets.compare_digest((q.get("token") or [""])[0], token)
+        def _port(self):
+            return self.server.server_address[1]
 
-        def _send(self, code, body, ctype="application/json"):
+        def _host_ok(self):
+            return self.headers.get("Host", "") in (f"127.0.0.1:{self._port()}", f"localhost:{self._port()}")
+
+        def _fail(self, why):
+            now = clock(); st["fails"] = [x for x in st["fails"] if now - x < lock_s] + [now]
+            if len(st["fails"]) >= max_fail:
+                st["locked_until"] = now + lock_s; st["fails"] = []
+            try:
+                db.event("panel_auth_fail", None, motivo=why)
+            except Exception:
+                pass
+            return False
+
+        def _auth(self, admin=False, allow_query=False):
+            """Devolve None se autorizado; senão a resposta (code, corpo)."""
+            now = clock()
+            if not self._host_ok():
+                self._fail("host"); return 403, '{"erro":"host"}'
+            if now < st["locked_until"]:
+                return 429, '{"erro":"bloqueado temporariamente"}'
+            if now > st["expires"]:
+                return 401, '{"erro":"sessao expirada; reinicie o painel"}'
+            if admin:
+                origin = self.headers.get("Origin")
+                if origin is not None and origin not in (f"http://127.0.0.1:{self._port()}", f"http://localhost:{self._port()}"):
+                    self._fail("origin"); return 403, '{"erro":"origin"}'
+                given, want = self.headers.get("X-Motor-Admin", ""), admin_token
+            else:
+                given = self.headers.get("X-Motor-Token", "")
+                if not given and allow_query:
+                    given = (parse_qs(urlparse(self.path).query).get("token") or [""])[0]
+                want = token
+            if secrets.compare_digest(given.encode(), want.encode()):
+                return None
+            self._fail("token_admin" if admin else "token"); return 401, '{"erro":"token"}'
+
+        def _send(self, code, body, ctype="application/json", extra=None):
             b = body.encode(); self.send_response(code)
             self.send_header("Content-Type", ctype + "; charset=utf-8"); self.send_header("Content-Length", str(len(b)))
-            self.send_header("X-Frame-Options", "DENY"); self.end_headers(); self.wfile.write(b)
+            self.send_header("X-Frame-Options", "DENY"); self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff"); self.send_header("Referrer-Policy", "no-referrer")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers(); self.wfile.write(b)
 
         def do_GET(self):
             p = urlparse(self.path).path
-            if not self._ok():
-                return self._send(401, '{"erro":"token"}')
+            bad = self._auth(admin=False, allow_query=(p == "/"))
+            if bad:
+                return self._send(*bad)
             if p == "/":
-                return self._send(200, PAGE, "text/html")
+                nonce = secrets.token_urlsafe(12)
+                csp = f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'"
+                return self._send(200, PAGE.replace("<script>", f'<script nonce="{nonce}">'), "text/html", {"Content-Security-Policy": csp})
             if p == "/api/status":
                 return self._send(200, json.dumps(snapshot(db, registry), default=str, ensure_ascii=False))
             self._send(404, "{}")
 
         def do_POST(self):
-            if not self._ok():
-                return self._send(401, '{"erro":"token"}')
+            bad = self._auth(admin=True)
+            if bad:
+                return self._send(*bad)
             p = urlparse(self.path).path
             q = parse_qs(urlparse(self.path).query)
             if p in ("/api/approve", "/api/reject"):
@@ -116,6 +165,7 @@ def make_server(db, registry=None, port=8765, token=None, policy_path=None):
 
     srv = ThreadingHTTPServer(("127.0.0.1", port), H)
     srv.token = token
+    srv.admin_token = admin_token
     return srv
 
 

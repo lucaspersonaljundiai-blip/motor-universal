@@ -62,3 +62,6 @@ Autonomia sem comando de retomada (complemento da missão):
 
 ## 0.7.0-alpha — 2026-12-09
 - Ambientes separados (dev / testes / producao) e atualizacao controlada: manifesto SHA-256 da release + selo fora da pasta, validacao antes de promover e antes de cada inicio, rollback automatico (release adulterada ou daemon morre em 120 s apos atualizar), release ruim marcada. 7 testes novos.
+
+## 0.8.0-alpha — 2026-12-09
+- Painel com autenticacao em camadas: token de leitura (header; na URL so abre a pagina e e removido do endereco) + token de ADMIN distinto, so por header, para toda acao que muda estado; checagem de Host (anti DNS-rebinding) e Origin (anti CSRF); bloqueio temporario apos falhas (429); expiracao da sessao (8 h); falhas auditadas sem gravar o valor; CSP com nonce (sem handlers inline), Cache-Control no-store. 7 testes novos. NAO verificado em navegador real (sem permissao para subir servidor de teste).

@@ -221,11 +221,11 @@ class DashboardTests(Base):
         base = f"http://127.0.0.1:{srv.server_address[1]}"
         with self.assertRaises(urllib.error.HTTPError) as c: urllib.request.urlopen(base + "/api/status")
         self.assertEqual(c.exception.code, 401)
-        d = json.load(urllib.request.urlopen(f"{base}/api/status?token={srv.token}"))
+        d = json.load(urllib.request.urlopen(urllib.request.Request(f"{base}/api/status", headers={"X-Motor-Token": srv.token})))
         for k in ("missao", "tarefas", "ocorrencias", "consumo", "autorizacoes_pendentes", "servicos"): self.assertIn(k, d)
-        urllib.request.urlopen(urllib.request.Request(f"{base}/api/pause?token={srv.token}", method="POST"))
+        urllib.request.urlopen(urllib.request.Request(f"{base}/api/pause", method="POST", headers={"X-Motor-Admin": srv.admin_token}))
         self.assertEqual(e.db.get_ctl("paused"), "1")
-        urllib.request.urlopen(urllib.request.Request(f"{base}/api/emergency?token={srv.token}", method="POST"))
+        urllib.request.urlopen(urllib.request.Request(f"{base}/api/emergency", method="POST", headers={"X-Motor-Admin": srv.admin_token}))
         self.assertEqual(e.db.get_ctl("emergency"), "1"); srv.shutdown()
 
 

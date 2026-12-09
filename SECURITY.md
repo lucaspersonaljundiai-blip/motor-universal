@@ -21,3 +21,6 @@ Claude Code roda só com ferramentas de arquivo (sem Bash/web) e a auditoria em 
 - Credenciais: DPAPI (escopo do usuário) em `~/.motor-universal/credentials.json`; ambiente tem precedência; nunca no repositório/logs.
 - Órfãos: encerrados só se pid + horário de criação conferem com o registrado.
 - Painel: ações de aprovação exigem o token; a política só é aprovada digitando o SHA-256 conferido pelo humano. O token não é exposto aos executores (ambiente mínimo).
+
+## Painel (v0.8)
+Dois tokens distintos (leitura e admin), ambos gerados por execucao e mostrados so no terminal de quem inicia o painel. Acoes exigem o token de admin por header; Host e Origin sao validados; 5 falhas em 60 s bloqueiam por 60 s; sessao expira em 8 h; tentativas falhas viram evento `panel_auth_fail` sem o valor. Limite: HTTP local sem TLS (apenas 127.0.0.1).

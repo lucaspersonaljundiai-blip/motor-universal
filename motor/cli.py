@@ -118,7 +118,7 @@ def main(argv=None):
         print("independência: " + ("ok" if len({*coders, *auds}) >= 2 else "INSUFICIENTE (precisa de >= 2 agentes distintos)"))
         return 0 if coders and len({*coders, *auds}) >= 2 else 3
     elif a.cmd == "serve":
-        srv = dashboard.make_server(db, reg); print(f"http://127.0.0.1:8765/?token={srv.token}"); srv.serve_forever()
+        srv = dashboard.make_server(db, reg); print(f"http://127.0.0.1:8765/?token={srv.token}"); print("token de admin (ações; informe quando o painel pedir):", srv.admin_token); srv.serve_forever()
     return 0
 
 
