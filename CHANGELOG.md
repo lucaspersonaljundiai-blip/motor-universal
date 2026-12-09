@@ -7,3 +7,12 @@ Pendências: ver ROADMAP.md (lacunas conhecidas).
 Corrigido: adaptadores de linha de comando agora resolvem shims `.cmd` no Windows (instalações npm do claude/codex).
 Adicionado: `motor doctor` (diagnóstico de executores/auditores e independência mínima); testes do shim e do doctor.
 Pendência: CLIs reais e DeepSeek não estão instalados/autenticados na máquina de construção; adaptadores reais seguem não exercitados.
+
+## 0.2.0-alpha — 2026-12-09
+Autonomia sem comando de retomada (complemento da missão):
+- `motor daemon`: laço contínuo que retoma sozinho; pausa/emergência humanas seguem prevalecendo.
+- Heartbeat tocado pelo monitor durante a execução (antes só entre passos: um executor longo faria o supervisor matar o motor).
+- Lease com TTL configurável; PID do executor registrado; na recuperação, executor órfão de motor morto é encerrado antes de re-executar (evita execução duplicada).
+- Configuração por ambiente (`MOTOR_DB`, `MOTOR_ADAPTERS`, `MOTOR_HEARTBEAT`, `MOTOR_CFG`).
+- Teste e2e `tests/test_autonomy.py`: supervisor -> daemon -> executor; motor morto à força no meio da tarefa; missão conclui sozinha. Verificado que o teste falha se a morte do órfão for removida.
+**Limite da evidência:** executores desse teste são scripts (dublês). Não conta como prova com Claude/Codex/DeepSeek reais, que segue pendente.

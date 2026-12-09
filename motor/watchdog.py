@@ -42,6 +42,11 @@ def recover(db):
     now = time.time()
     orphans = db.rows("SELECT id FROM tasks WHERE state='running' AND lease_expires<?", (now,))
     for o in orphans:
+        pid = db.get_ctl(f"pid:{o['id']}")
+        if pid and pid != "0":
+            from .adapters import kill_pid_tree
+            kill_pid_tree(int(pid))                 # executor órfão do motor morto: encerra antes de re-executar
+            db.set_ctl(f"pid:{o['id']}", "0"); db.event("orphan_killed", o["id"], pid=int(pid))
         db.cas("UPDATE tasks SET state='ready', lease_owner=NULL, lease_expires=0 WHERE id=? AND state='running'", (o["id"],))
         db.event("recovered", o["id"], reason="lease expirada")
     return [o["id"] for o in orphans]
@@ -50,10 +55,11 @@ def recover(db):
 class Monitor:
     """Instância por execução. on_activity() é chamado pelo adaptador; should_stop() consultado pelo executor."""
     def __init__(self, db, task_id, owner, workdir, quiet_allowance=0, stall_after=STALL_AFTER,
-                 check_interval=CHECK_INTERVAL, clock=time.time):
+                 check_interval=CHECK_INTERVAL, clock=time.time, lease_ttl=LEASE_TTL, heartbeat=None):
         self.db, self.task_id, self.owner, self.workdir = db, task_id, owner, workdir
         self.quiet_allowance = quiet_allowance   # janela declarada de operação silenciosa legítima
         self.stall_after, self.check_interval, self.clock = stall_after, check_interval, clock
+        self.lease_ttl, self.heartbeat = lease_ttl, heartbeat
         self.last_signal = clock(); self.last_hash = None
         self.stop_reason = ""; self.investigations = 0
         self._stop = threading.Event(); self._th = None
@@ -68,7 +74,9 @@ class Monitor:
 
     def check_once(self):
         """Uma verificação. Retorna 'ok' | 'investigando' | 'stalled'."""
-        renew(self.db, self.task_id, self.owner)
+        renew(self.db, self.task_id, self.owner, self.lease_ttl)
+        if self.heartbeat:
+            heartbeat_file(self.heartbeat)        # motor vivo mesmo com executor longo: o supervisor externo não o mata
         try:
             h = security.tree_hash(self.workdir)
         except OSError:

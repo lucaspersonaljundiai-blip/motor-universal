@@ -11,17 +11,20 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def build(args):
     db = Db(args.db)
-    reg = adapters.load_registry(os.path.join(ROOT, "config", "adapters.json"))
-    cfg = {"instructions": [os.path.join(ROOT, f) for f in ("AGENTS.md", "MISSION.md")], "heartbeat": os.path.join(ROOT, "state", "heartbeat")}
+    reg = adapters.load_registry(os.environ.get("MOTOR_ADAPTERS") or os.path.join(ROOT, "config", "adapters.json"))
+    cfg = {"instructions": [os.path.join(ROOT, f) for f in ("AGENTS.md", "MISSION.md")], "heartbeat": os.environ.get("MOTOR_HEARTBEAT") or os.path.join(ROOT, "state", "heartbeat"),
+           **json.loads(os.environ.get("MOTOR_CFG", "{}"))}
     return db, reg, Engine(db, reg, args.workdir, ROOT, cfg)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser("motor")
-    ap.add_argument("cmd", choices=["mission", "run", "status", "audit", "pause", "resume", "adapters", "serve", "doctor"])
+    ap.add_argument("cmd", choices=["mission", "run", "status", "audit", "pause", "resume", "adapters", "serve", "doctor", "daemon"])
     ap.add_argument("arg", nargs="?")
     ap.add_argument("--db", default=os.environ.get("MOTOR_DB", os.path.join(ROOT, "state", "motor.db")))
     ap.add_argument("--workdir", default=os.getcwd())
+    ap.add_argument("--exit-when-idle", action="store_true")
+    ap.add_argument("--poll", type=float, default=5.0)
     a = ap.parse_args(argv)
     db, reg, eng = build(a)
     if a.cmd == "mission":
@@ -30,6 +33,16 @@ def main(argv=None):
         print(json.dumps({"mission": mid, "problemas_do_plano": problems}, ensure_ascii=False))
     elif a.cmd == "run":
         print(eng.run())
+    elif a.cmd == "daemon":
+        # Autonomia: não encerra sozinho (salvo --exit-when-idle). Retoma sem comando humano;
+        # pausa/emergência de Lucas continuam prevalecendo (o daemon apenas aguarda).
+        import time
+        while True:
+            r = eng.step()
+            if r == "ocioso" and a.exit_when_idle:
+                return 0
+            if r in ("ocioso", "sem-missão", "pausado", "emergência", "limite", "aguardando", "sem-executor", "auditoria-pendente"):
+                time.sleep(a.poll)
     elif a.cmd == "status":
         print(json.dumps(dashboard.snapshot(db, reg), ensure_ascii=False, indent=1, default=str))
     elif a.cmd == "audit":

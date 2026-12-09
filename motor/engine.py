@@ -114,7 +114,7 @@ class Engine:
 
     def run_task(self, task):
         spec = json.loads(task["spec"])
-        if not watchdog.acquire(self.db, task["id"], self.owner):
+        if not watchdog.acquire(self.db, task["id"], self.owner, self.cfg.get("lease_ttl", watchdog.LEASE_TTL)):
             return "duplicado-evitado"
         ex = self.pick_executor(task, spec)
         if ex is None:
@@ -133,11 +133,14 @@ class Engine:
         prompt = self._prompt(task, spec, cp, strategy)
         protected = security.snapshot(self.workdir, spec.get("protected", self.cfg["protected_globs"]))
         before = security.file_hashes(self.workdir)
+        ttl = self.cfg.get("lease_ttl", watchdog.LEASE_TTL)
         mon = watchdog.Monitor(self.db, task["id"], self.owner, self.workdir, spec.get("quiet_allowance", 0),
-                               self.cfg["stall_after"], self.cfg["check_interval"])
+                               self.cfg["stall_after"], self.cfg["check_interval"], lease_ttl=ttl, heartbeat=self.heartbeat_path)
         mon.start()
         t0 = time.time()
-        res = ex.run(prompt, self.workdir, security.clean_env(), self.cfg["executor_timeout"], mon.on_activity, mon.should_stop)
+        res = ex.run(prompt, self.workdir, security.clean_env(), self.cfg["executor_timeout"], mon.on_activity, mon.should_stop,
+                     on_start=lambda pid: self.db.set_ctl(f"pid:{task['id']}", str(pid)))
+        self.db.set_ctl(f"pid:{task['id']}", "0")
         mon.stop()
         self.budget.record(task["id"], ex.name, res.cost, res.seconds)
         after = security.file_hashes(self.workdir)

@@ -22,3 +22,15 @@
 6. Execução paralela (hoje sequencial), sandbox de SO/contêiner para isolamento forte.
 7. Painel: sem tela de aprovar/negar autorizações; sem autenticação além de token.
 8. Auditoria final com IAs reais.
+
+## Autonomia real (complemento) — estado
+| Requisito | Estado |
+|---|---|
+| Checar atividade a cada 60 s / investigar após 5 min | feito, testado (stall real) |
+| Ausência de progresso real | feito (hash do workspace; estagnação gera pendência) |
+| Retomar interrompidas / último checkpoint | feito, testado, incl. morte brusca do motor |
+| Mudar estratégia / trocar executor / continuar independentes | feito, testado |
+| Recuperar falhas do próprio motor (supervisor externo) | feito e testado; **instalação como serviço do SO (Agendador de Tarefas) pendente** |
+| Credenciais centralizadas, menos logins | parcial (arquivo local sem criptografia) |
+| **Prova com executores REAIS** | **PENDENTE: nenhum agente real operacional (ver pendências de integração)** |
+Lacuna nova: encerramento de órfão por PID pode, em tese, atingir PID reutilizado; mitigar validando horário de criação do processo.

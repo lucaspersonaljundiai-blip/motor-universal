@@ -30,7 +30,17 @@ def kill_tree(proc):
             pass
 
 
-def run_monitored(argv, cwd, env, stdin_text=None, timeout=600, on_activity=None, should_stop=None, shell=False):
+def kill_pid_tree(pid):
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=15)
+        else:
+            os.kill(pid, 9)
+    except Exception:
+        pass
+
+
+def run_monitored(argv, cwd, env, stdin_text=None, timeout=600, on_activity=None, should_stop=None, shell=False, on_start=None):
     """Executa subprocesso emitindo sinais de atividade por linha de saída.
     should_stop() -> str|None permite ao watchdog abortar (stall/cancel)."""
     t0 = time.time()
@@ -39,6 +49,8 @@ def run_monitored(argv, cwd, env, stdin_text=None, timeout=600, on_activity=None
                                 stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", shell=shell)
     except (OSError, ValueError) as e:
         return Result(False, f"falha ao iniciar: {e}", seconds=0, returncode=None)
+    if on_start:
+        on_start(proc.pid)
     chunks: list[str] = []
 
     def pump():
@@ -79,7 +91,7 @@ class Adapter:
     def can(self, cap: str) -> bool: return bool(self.capabilities.get(cap))
     def describe(self):
         return {"name": self.name, "available": self.available(), **self.capabilities}
-    def run(self, prompt, cwd, env=None, timeout=900, on_activity=None, should_stop=None) -> Result:
+    def run(self, prompt, cwd, env=None, timeout=900, on_activity=None, should_stop=None, on_start=None) -> Result:
         raise NotImplementedError
 
 
@@ -91,11 +103,11 @@ class CommandAdapter(Adapter):
     def available(self):
         return shutil.which(self.argv[0]) is not None
 
-    def run(self, prompt, cwd, env=None, timeout=900, on_activity=None, should_stop=None):
+    def run(self, prompt, cwd, env=None, timeout=900, on_activity=None, should_stop=None, on_start=None):
         exe = shutil.which(self.argv[0]) or self.argv[0]     # resolve .cmd/.exe no Windows (npm instala shims .cmd)
         argv = [exe, *self.argv[1:]]
         return run_monitored(argv, cwd, env or security.clean_env(), prompt, timeout, on_activity, should_stop,
-                             shell=exe.lower().endswith((".cmd", ".bat")))
+                             shell=exe.lower().endswith((".cmd", ".bat")), on_start=on_start)
 
 
 class DeepSeekAdapter(Adapter):
@@ -110,7 +122,7 @@ class DeepSeekAdapter(Adapter):
     def available(self):
         return credentials.has("DEEPSEEK_API_KEY")
 
-    def run(self, prompt, cwd=None, env=None, timeout=300, on_activity=None, should_stop=None):
+    def run(self, prompt, cwd=None, env=None, timeout=300, on_activity=None, should_stop=None, on_start=None):
         key = credentials.get("DEEPSEEK_API_KEY")
         if not key:
             return Result(False, "credencial ausente")
