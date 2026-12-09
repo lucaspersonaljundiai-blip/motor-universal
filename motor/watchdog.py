@@ -7,7 +7,7 @@
 from __future__ import annotations
 import json, os, threading, time
 
-from . import security, states
+from . import sandbox, security, states
 
 CHECK_INTERVAL = 60
 STALL_AFTER = 300
@@ -42,11 +42,19 @@ def recover(db):
     now = time.time()
     orphans = db.rows("SELECT id FROM tasks WHERE state='running' AND lease_expires<?", (now,))
     for o in orphans:
-        pid = db.get_ctl(f"pid:{o['id']}")
-        if pid and pid != "0":
-            from .adapters import kill_pid_tree
-            kill_pid_tree(int(pid))                 # executor órfão do motor morto: encerra antes de re-executar
-            db.set_ctl(f"pid:{o['id']}", "0"); db.event("orphan_killed", o["id"], pid=int(pid))
+        val = db.get_ctl(f"pid:{o['id']}")
+        if val and val != "0":
+            pid_s, _, ct = val.partition(":")
+            cur = sandbox.proc_ctime(int(pid_s))
+            if cur is None:
+                pass                                # já morreu (ex.: Job Object)
+            elif ct and int(ct) == cur:             # mesma identidade (pid + horário de criação): é o nosso executor
+                from .adapters import kill_pid_tree
+                kill_pid_tree(int(pid_s))
+                db.event("orphan_killed", o["id"], pid=int(pid_s))
+            else:                                   # PID reutilizado por outro processo: NÃO matar
+                db.event("orphan_pid_reused", o["id"], pid=int(pid_s))
+            db.set_ctl(f"pid:{o['id']}", "0")
         db.cas("UPDATE tasks SET state='ready', lease_owner=NULL, lease_expires=0 WHERE id=? AND state='running'", (o["id"],))
         db.event("recovered", o["id"], reason="lease expirada")
     return [o["id"] for o in orphans]

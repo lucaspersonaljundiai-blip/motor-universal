@@ -17,10 +17,10 @@
 1. Ativar proteção de branch no GitHub e criar a branch `main` estável (ação de Lucas nas configurações do repositório).
 2. Testar PostgreSQL real (nenhum servidor/psycopg disponível no ambiente de construção).
 3. Reversão automática de arquivos protegidos adulterados (hoje: reprova a tentativa).
-4. Credenciais sem criptografia em repouso (DPAPI/keyring).
+4. ~~Credenciais sem criptografia em repouso~~ — FEITO na v0.6 (DPAPI no Windows; fora do Windows ainda texto puro com permissão restrita).
 5. Flags reais dos CLIs claude/codex e DeepSeek a validar; custo real não é lido dos provedores.
 6. Execução paralela (hoje sequencial), sandbox de SO/contêiner para isolamento forte.
-7. Painel: sem tela de aprovar/negar autorizações; sem autenticação além de token.
+7. ~~Painel sem tela de aprovar/negar~~ — FEITO na v0.6 (aprovar/rejeitar por id e aprovação da política por hash). Resta: autenticação além do token local.
 8. Auditoria final com IAs reais.
 
 ## Autonomia real (complemento) — estado
@@ -33,7 +33,7 @@
 | Recuperar falhas do próprio motor (supervisor externo) | feito e testado; **instalação como serviço do SO (Agendador de Tarefas) pendente** |
 | Credenciais centralizadas, menos logins | parcial (arquivo local sem criptografia) |
 | **Prova com executores REAIS** | **PENDENTE: nenhum agente real operacional (ver pendências de integração)** |
-Lacuna nova: encerramento de órfão por PID pode, em tese, atingir PID reutilizado; mitigar validando horário de criação do processo.
+~~Encerramento de órfão por PID podia atingir PID reutilizado~~ — FEITO na v0.6 (identidade = pid + horário de criação; sem identidade ou divergente, não mata).
 
 ## Bloqueios humanos registrados (estado)
 Pendentes: aprovar a política de permissões; baixar o binário nativo do Claude Code; login do Claude, instalação do Codex e chave DeepSeek. Executores/auditores reais seguem não operacionais ⇒ prova real (P3) bloqueada; tarefas independentes continuam.

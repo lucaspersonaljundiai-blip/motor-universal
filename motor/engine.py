@@ -106,6 +106,12 @@ class Engine:
         for t in self.db.rows("SELECT id FROM tasks WHERE state='blocked_human'"):
             aid = self.db.get_ctl(f"human:{t['id']}")
             a = self.db.one("SELECT state FROM approvals WHERE id=?", (int(aid),)) if aid else None
+            if a and a["state"].startswith("rejected"):
+                self.db.cas("UPDATE tasks SET state='blocked' WHERE id=? AND state='blocked_human'", (t["id"],))
+                self.db.set_ctl(f"human:{t['id']}", "")
+                issues.open_issue(self.db, "PENDENCIA", f"Lucas rejeitou o pedido da tarefa {t['id']}; tarefa bloqueada até nova decisão", "alta",
+                                  t["id"], owner="lucas", fingerprint=f"rejeitado-{t['id']}")
+                continue
             if a and a["state"].startswith("approved"):
                 self.db.cas("UPDATE tasks SET state='ready' WHERE id=? AND state='blocked_human'", (t["id"],))
                 self.db.set_ctl(f"human:{t['id']}", ""); self.db.event("human_unblocked", t["id"])
@@ -179,7 +185,7 @@ class Engine:
         mon.start()
         t0 = time.time()
         res = ex.run(prompt, exec_dir, security.clean_env(), self.cfg["executor_timeout"], mon.on_activity, mon.should_stop,
-                     on_start=lambda pid: self.db.set_ctl(f"pid:{task['id']}", str(pid)))
+                     on_start=lambda pid: self.db.set_ctl(f"pid:{task['id']}", f"{pid}:{sandbox.proc_ctime(pid) or 0}"))
         self.db.set_ctl(f"pid:{task['id']}", "0")
         mon.stop()
         self.budget.record(task["id"], ex.name, res.cost, res.seconds)

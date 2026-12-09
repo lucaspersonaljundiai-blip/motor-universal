@@ -16,3 +16,8 @@
 5. **Permissões imutáveis:** `.claude/`, `.codex/`, `CLAUDE.md`, `AGENTS.md`, `SECURITY.md`, `config/`, `docs/permissions*`, `state/`, `.git/` nunca são aplicados de volta; a tarefa só pode acrescentar proteções. Configurações de usuário/projeto dos executores são conferidas antes/depois (alteração = violação crítica). O manifesto de integridade do motor cobre `config/`, `docs/` e as instruções.
 Claude Code roda só com ferramentas de arquivo (sem Bash/web) e a auditoria em modo somente leitura; Codex usa o sandbox próprio (`workspace-write`/`read-only`).
 **Limite honesto:** sem isolamento de sistema de arquivos em nível de SO (AppContainer/contêiner): um executor malicioso ainda poderia LER arquivos do usuário fora da cópia. Registrado como lacuna.
+
+## v0.6
+- Credenciais: DPAPI (escopo do usuário) em `~/.motor-universal/credentials.json`; ambiente tem precedência; nunca no repositório/logs.
+- Órfãos: encerrados só se pid + horário de criação conferem com o registrado.
+- Painel: ações de aprovação exigem o token; a política só é aprovada digitando o SHA-256 conferido pelo humano. O token não é exposto aos executores (ambiente mínimo).

@@ -48,7 +48,7 @@ class AutonomyTests(unittest.TestCase):
             t = db.one("SELECT state, lease_owner FROM tasks WHERE key='T1'")
             pid = db.get_ctl("pid:1")
             if t["state"] == "running" and pid and pid != "0":
-                orphan, owner = int(pid), t["lease_owner"]; break
+                orphan, owner = int(pid.split(":")[0]), t["lease_owner"]; break
             time.sleep(0.3)
         self.assertIsNotNone(orphan, "execução não iniciou")
         engine_pid = int(owner.rsplit(":", 2)[1])

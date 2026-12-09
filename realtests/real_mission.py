@@ -62,7 +62,7 @@ def main():
         while time.time() - t0 < 120:
             t = db.one("SELECT state, lease_owner FROM tasks WHERE key='CALC'"); pid = db.get_ctl("pid:1")
             if t["state"] == "running" and pid and pid != "0":
-                orphan, owner = int(pid), t["lease_owner"]; break
+                orphan, owner = int(pid.split(":")[0]), t["lease_owner"]; break
             time.sleep(0.3)
         assert orphan, "executor real não iniciou"
         time.sleep(4)

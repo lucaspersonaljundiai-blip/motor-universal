@@ -5,7 +5,7 @@ import html, json, secrets, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-from . import issues
+from . import issues, policy
 from .resources import Budget
 
 
@@ -41,13 +41,16 @@ PAGE = """<!doctype html><meta charset=utf-8><title>Motor Universal</title>
 button{padding:8px 14px;margin:4px}.e{background:#c00;color:#fff}</style>
 <h1>Motor Universal</h1><div id=c>
 <button onclick="a('pause')">Pausar</button><button onclick="a('resume')">Retomar</button>
-<button class=e onclick="a('emergency')">EMERGÊNCIA</button></div><pre id=s>carregando…</pre>
+<button class=e onclick="a('emergency')">EMERGÊNCIA</button></div>
+<h3>Autorizações pendentes</h3><div id=ap></div><pre id=s>carregando…</pre>
 <script>const T=new URLSearchParams(location.search).get('token')||'';
-async function l(){const r=await fetch('/api/status?token='+T);document.getElementById('s').textContent=JSON.stringify(await r.json(),null,1)}
+async function l(){const r=await fetch('/api/status?token='+T);const d=await r.json();document.getElementById('s').textContent=JSON.stringify(d,null,1);
+const box=document.getElementById('ap');box.textContent='';for(const x of d.autorizacoes_pendentes){const p=document.createElement('div');p.textContent='#'+x.id+' ['+x.kind+'] '+x.descr+' ';
+for(const [lab,act] of [['Aprovar','approve'],['Rejeitar','reject']]){const b=document.createElement('button');b.textContent=lab;b.onclick=async()=>{await fetch('/api/'+act+'?id='+x.id+'&token='+T,{method:'POST'});l()};p.appendChild(b)}box.appendChild(p)}}
 async function a(x){await fetch('/api/'+x+'?token='+T,{method:'POST'});l()}l();setInterval(l,5000)</script>"""
 
 
-def make_server(db, registry=None, port=8765, token=None):
+def make_server(db, registry=None, port=8765, token=None, policy_path=None):
     token = token or secrets.token_urlsafe(16)
 
     class H(BaseHTTPRequestHandler):
@@ -76,6 +79,34 @@ def make_server(db, registry=None, port=8765, token=None):
             if not self._ok():
                 return self._send(401, '{"erro":"token"}')
             p = urlparse(self.path).path
+            q = parse_qs(urlparse(self.path).query)
+            if p in ("/api/approve", "/api/reject"):
+                try:
+                    aid = int((q.get("id") or [""])[0])
+                except ValueError:
+                    return self._send(400, '{"erro":"id"}')
+                ap = db.one("SELECT id,state FROM approvals WHERE id=?", (aid,))
+                if not ap:
+                    return self._send(404, '{"erro":"inexistente"}')
+                if ap["state"] != "pending":
+                    return self._send(200, json.dumps({"ok": True, "estado": ap["state"], "ja_decidido": True}))
+                if p == "/api/approve":
+                    issues.approve(db, aid, by="lucas-painel")
+                else:
+                    db.exec("UPDATE approvals SET state='rejected:lucas-painel' WHERE id=? AND state='pending'", (aid,))
+                db.event("human_decision", None, id=aid, action=p)
+                return self._send(200, json.dumps({"ok": True, "estado": db.one("SELECT state FROM approvals WHERE id=?", (aid,))["state"]}))
+            if p == "/api/approve-policy":
+                # aprovação humana POR HASH: quem aprova digita o SHA-256 que conferiu no arquivo
+                pol = policy_path
+                typed = (q.get("sha256") or [""])[0].lower()
+                if not pol or typed != policy.file_sha(pol):
+                    return self._send(400, '{"erro":"hash nao confere com o arquivo da politica"}')
+                try:
+                    policy.approve_policy(db, pol, by="lucas-painel")
+                except ValueError as e:
+                    return self._send(400, json.dumps({"erro": str(e)[:200]}))
+                return self._send(200, '{"ok":true}')
             if p == "/api/pause": db.set_ctl("paused", "1")
             elif p == "/api/resume": db.set_ctl("paused", "0"); db.set_ctl("emergency", "0")
             elif p == "/api/emergency": db.set_ctl("emergency", "1"); db.set_ctl("paused", "1")

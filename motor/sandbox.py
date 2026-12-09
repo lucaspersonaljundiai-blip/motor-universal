@@ -49,8 +49,30 @@ if IS_NT:
     _k32.SetInformationJobObject.argtypes = [wt.HANDLE, ctypes.c_int, ctypes.c_void_p, wt.DWORD]
     _k32.TerminateJobObject.argtypes = [wt.HANDLE, ctypes.c_uint]
     _k32.CloseHandle.argtypes = [wt.HANDLE]
+    _k32.OpenProcess.restype = wt.HANDLE
+    _k32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    _k32.GetProcessTimes.argtypes = [wt.HANDLE] + [ctypes.POINTER(wt.FILETIME)] * 4
 
 LIMIT_ACTIVE_PROCESS, LIMIT_JOB_MEMORY, LIMIT_KILL_ON_CLOSE = 0x8, 0x200, 0x2000
+
+
+def proc_ctime(pid):
+    """Horário de criação do processo (identidade estável: PIDs são reutilizados). None se não existe."""
+    if not IS_NT:
+        try:
+            return int(os.stat(f"/proc/{int(pid)}").st_ctime_ns)
+        except OSError:
+            return None
+    h = _k32.OpenProcess(0x1000, False, int(pid))          # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        c, e, k, u = (wt.FILETIME() for _ in range(4))
+        if not _k32.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(e), ctypes.byref(k), ctypes.byref(u)):
+            return None
+        return (c.dwHighDateTime << 32) | c.dwLowDateTime
+    finally:
+        _k32.CloseHandle(h)
 
 
 class JobObject:

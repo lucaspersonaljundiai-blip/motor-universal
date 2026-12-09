@@ -43,3 +43,9 @@ Autonomia sem comando de retomada (complemento da missão):
 ## 0.5.1-alpha — 2026-12-09
 - `motor/activity.py` + `py -m motor.cli activity`: distingue trabalho_em_andamento / trabalho_em_andamento_silencioso / aguardando_humano / sessao_aberta_ociosa por processos de agentes, escritas recentes e commits (somente leitura; nomes de processo apenas). Escrita ou commit recente prevalece sobre pedido humano pendente. 6 testes (125 no total).
 - Pendência registrada: supervisores externos devem consumir esse comando em vez do estado da sessão.
+
+## 0.6.0-alpha — 2026-12-09
+- Encerramento de órfãos por identidade (pid + horário de criação): nunca mata processo alheio de PID reutilizado; registro sem identidade não é morto.
+- Credenciais criptografadas em repouso com DPAPI (Windows); adulteração retorna None; legado em texto puro ainda legível; ambiente tem precedência.
+- Painel: aprovar/rejeitar autorizações por id, aprovação da política somente digitando o SHA-256 do arquivo; rejeição bloqueia a tarefa de forma visível; interface sem innerHTML.
+- 138 testes (13 novos).
