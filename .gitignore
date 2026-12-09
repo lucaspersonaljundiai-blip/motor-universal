@@ -1,0 +1,8 @@
+state/
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
+.env
+credentials.json
+.motor-universal/

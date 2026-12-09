@@ -1,0 +1,50 @@
+"""CLI: py -m motor.cli {init,mission,run,status,audit,pause,resume,adapters,serve}"""
+from __future__ import annotations
+import argparse, json, os, sys
+
+from . import adapters, dashboard, planner
+from .db import Db
+from .engine import Engine
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def build(args):
+    db = Db(args.db)
+    reg = adapters.load_registry(os.path.join(ROOT, "config", "adapters.json"))
+    cfg = {"instructions": [os.path.join(ROOT, f) for f in ("AGENTS.md", "MISSION.md")], "heartbeat": os.path.join(ROOT, "state", "heartbeat")}
+    return db, reg, Engine(db, reg, args.workdir, ROOT, cfg)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser("motor")
+    ap.add_argument("cmd", choices=["mission", "run", "status", "audit", "pause", "resume", "adapters", "serve"])
+    ap.add_argument("arg", nargs="?")
+    ap.add_argument("--db", default=os.environ.get("MOTOR_DB", os.path.join(ROOT, "state", "motor.db")))
+    ap.add_argument("--workdir", default=os.getcwd())
+    a = ap.parse_args(argv)
+    db, reg, eng = build(a)
+    if a.cmd == "mission":
+        src = open(a.arg, encoding="utf-8").read()
+        mid, problems = planner.create_mission(db, src)
+        print(json.dumps({"mission": mid, "problemas_do_plano": problems}, ensure_ascii=False))
+    elif a.cmd == "run":
+        print(eng.run())
+    elif a.cmd == "status":
+        print(json.dumps(dashboard.snapshot(db, reg), ensure_ascii=False, indent=1, default=str))
+    elif a.cmd == "audit":
+        m = db.one("SELECT id FROM missions ORDER BY id DESC LIMIT 1")
+        rep = eng.coverage_audit(m["id"]); print(json.dumps(rep, ensure_ascii=False, indent=1)); return 0 if rep["complete"] else 2
+    elif a.cmd == "pause":
+        db.set_ctl("paused", "1")
+    elif a.cmd == "resume":
+        db.set_ctl("paused", "0")
+    elif a.cmd == "adapters":
+        print(json.dumps([x.describe() for x in reg.values()], ensure_ascii=False, indent=1))
+    elif a.cmd == "serve":
+        srv = dashboard.make_server(db, reg); print(f"http://127.0.0.1:8765/?token={srv.token}"); srv.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

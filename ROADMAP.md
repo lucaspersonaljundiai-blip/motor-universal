@@ -1,0 +1,24 @@
+# Roadmap
+| Fase | Estado |
+|---|---|
+| 1 Repo/docs/arquitetura | feito localmente; **publicação no GitHub pendente (sem credencial/gh)** |
+| 2 Planejador/executor/persistência | feito, testado |
+| 3 Watchdog/checkpoint/recuperação | feito, testado |
+| 4 Erros/pendências/lacunas | feito, testado |
+| 5 Segurança/permissões | feito (parcial: ver lacunas) |
+| 6 Adaptadores | feito; **CLIs reais (claude/codex) e DeepSeek ainda não exercitados contra o serviço real** |
+| 7 GitHub/versionamento | feito contra remoto git local; **GitHub real pendente** |
+| 8 Testes/auditorias independentes | suíte feita; auditoria por IA real pendente |
+| 9 Painel | básico feito |
+| 10 Supervisor externo/DR | supervisor feito e testado; serviço do SO (Agendador de Tarefas) pendente |
+| 11 Auditoria integral | **não executada** — exige auditores reais |
+| 12 Integração Time Sanguino | **não iniciada** (aguarda validação) |
+## Lacunas conhecidas (obrigatórias)
+1. Publicar no GitHub e ativar proteção de branch (precisa de login de Lucas).
+2. Testar PostgreSQL real (nenhum servidor/psycopg disponível no ambiente de construção).
+3. Reversão automática de arquivos protegidos adulterados (hoje: reprova a tentativa).
+4. Credenciais sem criptografia em repouso (DPAPI/keyring).
+5. Flags reais dos CLIs claude/codex e DeepSeek a validar; custo real não é lido dos provedores.
+6. Execução paralela (hoje sequencial), sandbox de SO/contêiner para isolamento forte.
+7. Painel: sem tela de aprovar/negar autorizações; sem autenticação além de token.
+8. Auditoria final com IAs reais.
