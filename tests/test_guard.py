@@ -145,3 +145,15 @@ class ReleaseTests(unittest.TestCase):
         open(g.heartbeat, "w").write("x")
         self.assertEqual(g.run_once(), "atualizado"); self.assertNotEqual(g.proc.pid, old); self.assertEqual(g.release_id, s2)
         self.assertIn("nova_versao", open(g.log_path).read())
+
+    def test_daemon_runs_with_release_as_cwd_not_working_tree(self):
+        s1, p1 = self.rel.create(self.repo, self.st)
+        tmp = tempfile.mkdtemp(); out = os.path.join(tmp, "cwd.txt")
+        code = f"import os,time;open(r'{out}','w').write(os.getcwd());time.sleep(30)"
+        g = guard.Guard([PY, "-c", code], tmp, state_dir=self.st, db_path=os.path.join(self.st, "m.db"))
+        self.addCleanup(lambda: g.stop_daemon("teste"))
+        g.run_once(); time.sleep(1.5)
+        self.assertEqual(os.path.normcase(open(out).read()), os.path.normcase(p1))
+
+    def test_default_command_isolates_cwd_from_sys_path(self):
+        self.assertIn("-P", guard.default_command("C:/x"))

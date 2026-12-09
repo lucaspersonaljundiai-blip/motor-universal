@@ -127,6 +127,10 @@ class Guard:
         self.job = sandbox.JobObject(max_processes=512, max_memory_mb=16384)
         env = self.build_env()
         cwd = self.workdir if os.path.isdir(self.workdir) else ROOT
+        if env.get("MOTOR_DB") and self.release_id:
+            # 'python -m' poe o cwd ANTES do PYTHONPATH no sys.path: com cwd na arvore de trabalho o daemon importava o
+            # codigo nao congelado (e a integridade disparava a cada edicao). Roda do cwd da release.
+            cwd = release.current(self.state)[1]
         self.proc = subprocess.Popen(self.command, cwd=cwd, env=env,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                      creationflags=NO_WINDOW)
@@ -177,7 +181,7 @@ class Guard:
 
 
 def default_command(workdir):
-    return [sys.executable, "-m", "motor.cli", "daemon", "--workdir", workdir]
+    return [sys.executable, "-P", "-m", "motor.cli", "daemon", "--workdir", workdir]
 
 
 def main(argv=None):
