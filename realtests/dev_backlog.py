@@ -13,6 +13,7 @@ from motor import planner
 PY = sys.executable
 EXISTS = lambda f: f'"{PY}" -c "import os,sys;sys.exit(0 if os.path.exists(\'{f}\') else 1)"'
 
+CHECK_PG = "import sys;t=open('docs/POSTGRES.md',encoding='utf-8').read();sys.exit(0 if 'MOTOR_DSN' in t and 'psycopg' in t else 1)"
 TASKS = [
     {"key": "PGPORT", "title": "Auditoria de portabilidade SQL para PostgreSQL",
      "prompt": ("Procure em motor/*.py construcoes SQL especificas de SQLite fora do ramo sqlite de motor/db.py (INSERT OR, REPLACE INTO, "
@@ -32,7 +33,7 @@ TASKS = [
      "prompt": ("Crie docs/POSTGRES.md (portugues) explicando como usar o motor com PostgreSQL: variavel MOTOR_DSN, necessidade do pacote psycopg "
                 "(instalado so via 'py -m motor.cli deps' com allowlist), traducao '?' para '%s', e o aviso honesto de que a execucao real contra "
                 "um servidor ainda nao foi testada. Nao altere outros arquivos. Ao terminar responda apenas: FEITO"),
-     "test_cmd": f'"{PY}" -c "import sys;t=open('docs/POSTGRES.md',encoding='utf-8').read();sys.exit(0 if 'MOTOR_DSN' in t and 'psycopg' in t else 1)"',
+     "test_cmd": f'"{PY}" -c "{CHECK_PG}"',
      "allowed_paths": ["docs/POSTGRES.md"], "prio": 3, "deps": ["PGPORT"], "reqs": ["PGDOC"]},
 ]
 
