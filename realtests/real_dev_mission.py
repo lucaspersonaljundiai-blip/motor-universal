@@ -70,6 +70,9 @@ def main():
     z = subprocess.run(["git", "-C", ROOT, "archive", "--format=zip", "HEAD"], capture_output=True).stdout
     zipfile.ZipFile(io.BytesIO(z)).extractall(frozen)
     env["PYTHONPATH"] = frozen
+    loc = os.path.join(ROOT, "state", "adapters.local.json")
+    if os.path.exists(loc):
+        os.makedirs(os.path.join(frozen, "state"), exist_ok=True); shutil.copy2(loc, os.path.join(frozen, "state", "adapters.local.json"))
     sup = subprocess.Popen([PY, "-P", "-m", "motor.supervisor", "--", PY, "-P", "-m", "motor.cli", "daemon", "--workdir", ws, "--poll", "1"],
                            cwd=frozen, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     t0 = time.time(); orphan = None

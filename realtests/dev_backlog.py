@@ -3,7 +3,7 @@ Nada aqui toca a versão operacional: clone próprio do repositório, remoto git
 heartbeat e estado próprios, motor rodando de uma CÓPIA CONGELADA do commit atual. Limites: tempo total, tentativas por tarefa,
 timeout por execução. Auditoria independente continua obrigatória: sem ela as tarefas ficam em awaiting_audit.
 Uso (bloqueia enquanto o motor roda): py realtests/dev_backlog.py [--home <pasta>]   Pausar: ctl 'paused'=1 no banco de dev."""
-import argparse, io, json, os, subprocess, sys, time, zipfile
+import argparse, io, json, os, shutil, subprocess, sys, time, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -43,7 +43,8 @@ def sh(cmd, cwd=None):
 
 
 def setup(home):
-    work, remote, frozen = (os.path.join(home, n) for n in ("work", "remote.git", "frozen"))
+    head = sh(["git", "-C", ROOT, "rev-parse", "--short=12", "HEAD"]).stdout.strip()
+    work, remote, frozen = (os.path.join(home, n) for n in ("work", "remote.git", f"frozen-{head}"))   # uma copia por commit; nunca apaga
     os.makedirs(home, exist_ok=True)
     if not os.path.isdir(work):
         sh(["git", "init", "-q", "--bare", remote])
@@ -54,6 +55,10 @@ def setup(home):
     if not os.path.isdir(frozen):
         os.makedirs(frozen)
         zipfile.ZipFile(io.BytesIO(subprocess.run(["git", "-C", ROOT, "archive", "--format=zip", "HEAD"], capture_output=True).stdout)).extractall(frozen)
+    loc = os.path.join(ROOT, "state", "adapters.local.json")          # caminhos locais dos executores (nao versionado)
+    if os.path.exists(loc):
+        os.makedirs(os.path.join(frozen, "state"), exist_ok=True)
+        shutil.copy2(loc, os.path.join(frozen, "state", "adapters.local.json"))
     db = Db(os.path.join(home, "motor-dev.db"))
     if not db.one("SELECT id FROM missions"):
         planner.create_mission(db, json.dumps({"title": "Backlog do ROADMAP (desenvolvimento isolado)", "tasks": [
