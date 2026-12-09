@@ -1,20 +1,20 @@
 # Roadmap
 | Fase | Estado |
 |---|---|
-| 1 Repo/docs/arquitetura | feito localmente; **publicação no GitHub pendente (sem credencial/gh)** |
+| 1 Repo/docs/arquitetura | feito e publicado em github.com/lucaspersonaljundiai-blip/motor-universal (branch `motor/work`) |
 | 2 Planejador/executor/persistência | feito, testado |
 | 3 Watchdog/checkpoint/recuperação | feito, testado |
 | 4 Erros/pendências/lacunas | feito, testado |
 | 5 Segurança/permissões | feito (parcial: ver lacunas) |
 | 6 Adaptadores | feito; **CLIs reais (claude/codex) e DeepSeek ainda não exercitados contra o serviço real** |
-| 7 GitHub/versionamento | feito contra remoto git local; **GitHub real pendente** |
+| 7 GitHub/versionamento | feito; push confirmado por hash no GitHub real (v0.1.0-alpha) |
 | 8 Testes/auditorias independentes | suíte feita; auditoria por IA real pendente |
 | 9 Painel | básico feito |
 | 10 Supervisor externo/DR | supervisor feito e testado; serviço do SO (Agendador de Tarefas) pendente |
 | 11 Auditoria integral | **não executada** — exige auditores reais |
 | 12 Integração Time Sanguino | **não iniciada** (aguarda validação) |
 ## Lacunas conhecidas (obrigatórias)
-1. Publicar no GitHub e ativar proteção de branch (precisa de login de Lucas).
+1. Ativar proteção de branch no GitHub e criar a branch `main` estável (ação de Lucas nas configurações do repositório).
 2. Testar PostgreSQL real (nenhum servidor/psycopg disponível no ambiente de construção).
 3. Reversão automática de arquivos protegidos adulterados (hoje: reprova a tentativa).
 4. Credenciais sem criptografia em repouso (DPAPI/keyring).
