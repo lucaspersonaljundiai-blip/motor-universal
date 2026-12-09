@@ -19,7 +19,7 @@ def build(args):
 
 def main(argv=None):
     ap = argparse.ArgumentParser("motor")
-    ap.add_argument("cmd", choices=["mission", "run", "status", "audit", "pause", "resume", "adapters", "serve", "doctor", "daemon", "detect", "scan", "hooks", "deps", "guard-xml"])
+    ap.add_argument("cmd", choices=["mission", "run", "status", "audit", "pause", "resume", "adapters", "serve", "doctor", "daemon", "detect", "scan", "hooks", "deps", "guard-xml", "activity"])
     ap.add_argument("arg", nargs="?")
     ap.add_argument("--db", default=os.environ.get("MOTOR_DB", os.path.join(ROOT, "state", "motor.db")))
     ap.add_argument("--workdir", default=os.getcwd())
@@ -45,6 +45,10 @@ def main(argv=None):
         for k, v in cmds.items():
             print(f"{k}: {v}")
         return 0
+    if a.cmd == "activity":       # somente leitura: usado por supervisão externa
+        from . import activity
+        d = Db(a.db)
+        print(json.dumps(activity.snapshot(a.workdir, d), ensure_ascii=False, indent=1)); return 0
     if a.cmd == "hooks":
         from . import vcs
         print(vcs.install_hooks(a.workdir, ROOT, sys.executable)); return 0

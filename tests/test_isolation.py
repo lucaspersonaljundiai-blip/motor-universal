@@ -289,3 +289,38 @@ class RevisedPolicy(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ActivityTests(unittest.TestCase):
+    def setUp(self):
+        from motor import activity
+        self.a = activity; self.e = Env(); self.addCleanup(self.e.cleanup)
+        for p in security.iter_files(self.e.ws):                                   # tudo "antigo"
+            os.utime(p, (time.time() - 7200,) * 2)
+        self.old = time.time() - 7200
+
+    def snap(self, **kw):
+        return self.a.snapshot(self.e.ws, self.e.db, window=600, procs=kw.pop("procs", {}), now=time.time() + 4000, **kw)
+
+    def test_recent_write_means_work_in_progress_even_with_pending_human_request(self):
+        self.e.db.insert("approvals", kind="permissao", descr="x", ts=time.time())
+        open(os.path.join(self.e.ws, "novo.txt"), "w").write("x")                  # escrita recente
+        s = self.a.snapshot(self.e.ws, self.e.db, window=600, procs={})
+        self.assertEqual(s["estado"], "trabalho_em_andamento"); self.assertGreaterEqual(s["arquivos_alterados_na_janela"], 1)
+
+    def test_pending_human_request_without_writes_or_agents_is_waiting_for_human(self):
+        self.e.db.insert("approvals", kind="autenticacao", descr="x", ts=time.time())
+        s = self.snap(); self.assertEqual(s["estado"], "aguardando_humano"); self.assertEqual(s["pedidos_humanos_pendentes"], ["autenticacao"])
+
+    def test_agent_process_alive_without_writes_is_silent_work_not_idle(self):
+        self.assertEqual(self.snap(procs={"claude.exe": 1, "python.exe": 2})["estado"], "trabalho_em_andamento_silencioso")
+
+    def test_nothing_happening_is_idle_open_session(self):
+        self.assertEqual(self.snap()["estado"], "sessao_aberta_ociosa")
+
+    def test_recent_commit_counts_as_progress(self):
+        s = self.a.snapshot(self.e.ws, self.e.db, window=10 ** 9, procs={})
+        self.assertEqual(s["estado"], "trabalho_em_andamento")
+
+    def test_process_listing_exposes_names_only(self):
+        for k in self.a.agent_processes(): self.assertTrue(k.endswith(".exe"))

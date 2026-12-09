@@ -39,3 +39,7 @@ Autonomia sem comando de retomada (complemento da missão):
 - Guarda externa (`motor/guard.py`) e definição do Agendador (`motor guard-xml`): **gerada, não instalada**; ver `docs/WINDOWS_SCHEDULER.md`.
 - Política revisada (hash do arquivo, bytes LF fixados por `.gitattributes`): sem pip direto, sem editar `config/`/instruções, `--no-verify` negado.
 - 119 testes.
+
+## 0.5.1-alpha — 2026-12-09
+- `motor/activity.py` + `py -m motor.cli activity`: distingue trabalho_em_andamento / trabalho_em_andamento_silencioso / aguardando_humano / sessao_aberta_ociosa por processos de agentes, escritas recentes e commits (somente leitura; nomes de processo apenas). Escrita ou commit recente prevalece sobre pedido humano pendente. 6 testes (125 no total).
+- Pendência registrada: supervisores externos devem consumir esse comando em vez do estado da sessão.
