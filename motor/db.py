@@ -63,7 +63,25 @@ class Db:
             self.exec(s)
 
     def _sql(self, q):
-        return q.replace("?", "%s") if self.pg else q
+        """Traduz para o dialeto do driver. No PostgreSQL (psycopg): '%' literal vira '%%' e '?' vira '%s',
+        mas só FORA de literais entre aspas simples."""
+        if not self.pg:
+            return q
+        out, inq, i = [], False, 0
+        while i < len(q):
+            c = q[i]
+            if c == "'":
+                if inq and q[i + 1:i + 2] == "'":        # '' escapado dentro do literal
+                    out.append("''"); i += 2; continue
+                inq = not inq; out.append(c)
+            elif c == "%":
+                out.append("%%")
+            elif c == "?" and not inq:
+                out.append("%s")
+            else:
+                out.append(c)
+            i += 1
+        return "".join(out)
 
     def exec(self, q, p=()):
         with self.lock:

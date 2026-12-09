@@ -53,3 +53,6 @@ Autonomia sem comando de retomada (complemento da missão):
 ## 0.6.1-alpha — 2026-12-09
 - Release congelada (`py -m motor.cli release`): o daemon em producao roda de uma copia do commit (`state/releases/<sha>`), nao da arvore de trabalho. Edicoes de desenvolvimento deixam de disparar a guarda de integridade (falso positivo achado ao vivo: edicao de tests/ colocou o motor em emergencia). A guarda troca o daemon quando surge nova release (log `nova_versao`).
 - Teste do XML agora hermetico (nao assume que a tarefa nao esta instalada). 144 testes.
+
+## 0.6.2-alpha — 2026-12-09
+- PostgreSQL: traducao de SQL corrigida (`%` literal -> `%%`, `?` -> `%s` so fora de literais); 3 testes de dialeto. Execucao real em servidor PostgreSQL continua NAO testada (sem servidor/psycopg; nada instalado).

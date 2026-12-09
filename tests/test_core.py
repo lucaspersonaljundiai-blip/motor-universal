@@ -198,3 +198,22 @@ class VcsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PostgresDialect(unittest.TestCase):
+    """Sem servidor PostgreSQL no ambiente: valida só a tradução de SQL (a execução real segue como lacuna)."""
+    def _pg(self):
+        from motor.db import Db
+        d = Db.__new__(Db); d.pg = True; return d
+
+    def test_placeholders_and_literal_percent(self):
+        d = self._pg()
+        self.assertEqual(d._sql("SELECT * FROM events WHERE kind LIKE 'human%' AND id=?"), "SELECT * FROM events WHERE kind LIKE 'human%%' AND id=%s")
+
+    def test_question_mark_inside_literal_is_kept_and_escaped_quote_handled(self):
+        d = self._pg()
+        self.assertEqual(d._sql("SELECT 'o''que?' , ? FROM t"), "SELECT 'o''que?' , %s FROM t")
+
+    def test_sqlite_untouched(self):
+        d = self._pg(); d.pg = False
+        self.assertEqual(d._sql("SELECT ? LIKE 'a%'"), "SELECT ? LIKE 'a%'")
