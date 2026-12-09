@@ -69,6 +69,7 @@ def main():
     import io, zipfile
     z = subprocess.run(["git", "-C", ROOT, "archive", "--format=zip", "HEAD"], capture_output=True).stdout
     zipfile.ZipFile(io.BytesIO(z)).extractall(frozen)
+    env["PYTHONPATH"] = frozen
     sup = subprocess.Popen([PY, "-P", "-m", "motor.supervisor", "--", PY, "-P", "-m", "motor.cli", "daemon", "--workdir", ws, "--poll", "1"],
                            cwd=frozen, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     t0 = time.time(); orphan = None

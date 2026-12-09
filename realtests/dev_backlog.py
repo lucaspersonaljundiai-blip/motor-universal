@@ -65,7 +65,7 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--home", default=os.path.join(os.path.expanduser("~"), "motor-dev"))
     a = ap.parse_args()
     work, frozen, db = setup(a.home)
-    env = {**os.environ, "MOTOR_DB": os.path.join(a.home, "motor-dev.db"), "MOTOR_HEARTBEAT": os.path.join(a.home, "heartbeat"),
+    env = {**os.environ, "PYTHONPATH": frozen, "MOTOR_DB": os.path.join(a.home, "motor-dev.db"), "MOTOR_HEARTBEAT": os.path.join(a.home, "heartbeat"),
            "MOTOR_CFG": json.dumps({"branch": "motor/dev-backlog", "lease_ttl": 30, "check_interval": 5, "executor_timeout": 900,
                                     "quota_backoff": 900, "instructions": [],
                                     "limits": {"max_seconds": 3 * 3600, "max_attempts_per_task": 4, "max_cost": 20.0}})}
