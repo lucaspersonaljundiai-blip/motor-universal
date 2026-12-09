@@ -19,13 +19,43 @@ def build(args):
 
 def main(argv=None):
     ap = argparse.ArgumentParser("motor")
-    ap.add_argument("cmd", choices=["mission", "run", "status", "audit", "pause", "resume", "adapters", "serve", "doctor", "daemon", "detect"])
+    ap.add_argument("cmd", choices=["mission", "run", "status", "audit", "pause", "resume", "adapters", "serve", "doctor", "daemon", "detect", "scan", "hooks", "deps", "guard-xml"])
     ap.add_argument("arg", nargs="?")
     ap.add_argument("--db", default=os.environ.get("MOTOR_DB", os.path.join(ROOT, "state", "motor.db")))
     ap.add_argument("--workdir", default=os.getcwd())
     ap.add_argument("--exit-when-idle", action="store_true")
+    ap.add_argument("--staged", action="store_true"); ap.add_argument("--pending", action="store_true")
     ap.add_argument("--poll", type=float, default=5.0)
     a = ap.parse_args(argv)
+    if a.cmd == "scan":          # usado pelos hooks do git: rápido, sem abrir banco nem adaptadores
+        from . import security, vcs
+        repo = os.getcwd()
+        if a.pending:
+            hits = vcs.scan_pending(repo)
+        else:
+            staged = [os.path.join(repo, p) for p in vcs.git(repo, "diff", "--cached", "--name-only").splitlines()]
+            hits = security.scan_tree(repo, only=[p for p in staged if os.path.isfile(p)])
+        for f, k in hits:
+            print(f"SEGREDO DETECTADO: {f} ({k})", file=sys.stderr)
+        return 1 if hits else 0
+    if a.cmd == "guard-xml":      # SOMENTE gera o arquivo e mostra os comandos; não instala nada
+        from . import guard
+        out, cmds = guard.write_task_xml(a.workdir)
+        print("arquivo:", out)
+        for k, v in cmds.items():
+            print(f"{k}: {v}")
+        return 0
+    if a.cmd == "hooks":
+        from . import vcs
+        print(vcs.install_hooks(a.workdir, ROOT, sys.executable)); return 0
+    if a.cmd == "deps":          # único caminho permitido para instalar dependências
+        from . import deps
+        req = a.arg or os.path.join(ROOT, "requirements.txt")
+        allow = os.path.join(ROOT, "config", "deps.allow.json")
+        problems, entries = deps.validate(req, allow) if os.path.exists(req) else (["requirements.txt inexistente"], [])
+        if problems:
+            print("DEPENDÊNCIAS RECUSADAS: " + "; ".join(problems), file=sys.stderr); return 1
+        return deps.install(req, allow)
     db, reg, eng = build(a)
     if a.cmd == "mission":
         src = open(a.arg, encoding="utf-8").read()

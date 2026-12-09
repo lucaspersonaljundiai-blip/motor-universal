@@ -1,0 +1,5 @@
+{
+  "comment": "Allowlist de dependências. Vazia: o projeto usa só a biblioteca padrão. Acrescentar exige revisão humana.",
+  "allow": {},
+  "require_hashes": false
+}

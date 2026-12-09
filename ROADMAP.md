@@ -45,3 +45,8 @@ Pendentes: aprovar a política de permissões; baixar o binário nativo do Claud
 | Codex 0.174 | sim | sim | **não agora** | limite de uso até 12/12/2026 16:42 |
 | DeepSeek | não | sem chave | não | opcional |
 Prova real completa (auditoria independente + troca de executor + commit pós-auditoria) depende da cota do Codex ou de uma chave DeepSeek.
+
+## Lacunas novas (v0.5)
+- Isolamento de sistema de arquivos em nível de SO (AppContainer/contêiner) ainda não existe.
+- Guarda no Agendador: definição pronta, **aguardando aprovação para instalar e provar com o app Claude fechado**.
+- Provas reais pendentes: auditoria independente, troca Claude<->Codex (Codex sem cota até 12/12), commit pós-auditoria.

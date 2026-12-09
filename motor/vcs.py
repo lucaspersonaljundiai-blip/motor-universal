@@ -49,10 +49,55 @@ def has_commits(repo):
     return subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True).returncode == 0
 
 
+FORBIDDEN_NAMES = (".env", "id_rsa", "credentials", ".pem", ".pfx", ".p12")
+
+
+def scan_pending(repo, remote="origin"):
+    """Varre TUDO o que seria publicado (linhas adicionadas desde a ref remota; branch nova = tudo).
+    Retorna [(arquivo, tipo)] — nunca o valor."""
+    b = branch(repo)
+    ref = f"{remote}/{b}"
+    if subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "-q", ref], capture_output=True).returncode == 0:
+        base = ref
+    else:                                   # branch nova: tudo é "pendente"; árvore vazia calculada pelo próprio git
+        base = subprocess.run(["git", "-C", repo, "hash-object", "-t", "tree", "--stdin"], input="", capture_output=True,
+                              text=True).stdout.strip()
+    # FALHA FECHADA: qualquer erro na varredura levanta VcsError e aborta a publicação (nunca "limpo por engano")
+    diff = git(repo, "diff", base, "HEAD", "--unified=0", "--no-color", "--no-ext-diff")
+    hits, cur = [], "?"
+    for line in diff.splitlines():
+        if line.startswith("+++ b/"):
+            cur = line[6:]
+            if any(cur.lower().endswith(x) or x in cur.lower().split("/")[-1] for x in FORBIDDEN_NAMES):
+                hits.append((cur, "arquivo_sensivel"))
+        elif line.startswith("+") and not line.startswith("+++"):
+            for kind in security.scan_text(line[1:]):
+                hits.append((cur, kind))
+    return sorted(set(hits))
+
+
+def install_hooks(repo, motor_root, py):
+    """pre-commit e pre-push locais (não versionados) que chamam o scanner do motor: protegem também pushes manuais."""
+    import os
+    hd = os.path.join(repo, ".git", "hooks")
+    os.makedirs(hd, exist_ok=True)
+    root, exe = motor_root.replace(chr(92), "/"), py.replace(chr(92), "/")
+    for name, flag in (("pre-commit", "--staged"), ("pre-push", "--pending")):
+        with open(os.path.join(hd, name), "w", newline="\n") as fh:
+            fh.write(f"#!/bin/sh\nPYTHONPATH='{root}' '{exe}' -m motor.cli scan {flag} || exit 1\n")
+    return ["pre-commit", "pre-push"]
+
+
 def push_and_confirm(repo, remote="origin"):
-    """Retorna (ok, detalhe). ok só se o hash remoto da branch == HEAD local."""
+    """Retorna (ok, detalhe). ok só se o hash remoto da branch == HEAD local. Varre segredos antes de publicar."""
     if not git(repo, "remote", check=False):
         return False, "sem remoto configurado"
+    try:
+        hits = scan_pending(repo, remote)
+    except (VcsError, subprocess.TimeoutExpired) as e:
+        return False, f"varredura de segredos falhou ({e}); push abortado por segurança"
+    if hits:
+        return False, f"segredo detectado no que seria publicado: {[h[0] + ':' + h[1] for h in hits]}; push abortado"
     b = branch(repo)
     try:
         git(repo, "push", "-u", remote, b)

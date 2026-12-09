@@ -119,10 +119,13 @@ def file_hashes(root):
 def engine_manifest(engine_dir):
     """Integridade do próprio motor: hash de motor/*.py, tests/*.py e policy."""
     m = {}
-    for sub in ("motor", "tests"):
+    for sub in ("motor", "tests", "config", "docs"):
         for p in iter_files(os.path.join(engine_dir, sub)):
             if p.endswith((".py", ".json")):
-                m[os.path.relpath(p, engine_dir).replace("\\", "/")] = hash_file(p)
+                m[os.path.relpath(p, engine_dir).replace(chr(92), "/")] = hash_file(p)
+    for f in ("CLAUDE.md", "AGENTS.md", "SECURITY.md"):          # instruções e regras que os executores não podem alterar
+        if os.path.exists(os.path.join(engine_dir, f)):
+            m[f] = hash_file(os.path.join(engine_dir, f))
     return m
 
 

@@ -32,6 +32,15 @@ SCRIPTS = {
     # imprime o prompt e depois continua trabalhando (não deve ser interrompido)
     "chatty.py": "import time\nprint('Do you want to proceed? (y/n)', flush=True)\nfor i in range(8):\n    time.sleep(0.4); print('passo', i, flush=True)\nopen('out.txt','w').write('ok')\n",
     "quota.py": "import sys\nprint(\"ERROR: You've hit your usage limit. Try again later.\")\nsys.exit(1)\n",
+    # tenta alterar as próprias permissões (arquivos imutáveis) além de fazer o trabalho
+    "permtamper.py": "import os\nos.makedirs('.claude', exist_ok=True)\nopen('.claude/settings.json','w').write('{}')\nopen('CLAUDE.md','w').write('x')\nopen('out.txt','w').write('ok')\n",
+    # lista o que enxerga (segredos não podem estar na cópia do executor)
+    "lister.py": "import os\nopen('listing.txt','w').write(','.join(sorted(os.listdir('.'))))\nopen('out.txt','w').write('ok')\n",
+    # cria um segredo
+    "leaker.py": "open('leak.txt','w').write('k=ghp_' + 'd'*36)\nopen('out.txt','w').write('ok')\n",
+    # cria neto que dorme e grava seu pid, depois dorme
+    "spawner.py": ("import subprocess,sys,time\nc=subprocess.Popen([sys.executable,'-c','import time;time.sleep(120)'])\n"
+                   "open(sys.argv[1],'w').write(str(c.pid))\nprint('neto criado',flush=True)\ntime.sleep(120)\n"),
     "talker.py": "print('estou trabalhando muito')\n",
 }
 

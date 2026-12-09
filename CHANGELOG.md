@@ -32,3 +32,10 @@ Autonomia sem comando de retomada (complemento da missão):
 - Corrigido bug: tarefa em `awaiting_audit/awaiting_push` bloqueava as independentes (starvation). Agora segue as demais e sinaliza `pendente-externo`.
 - Missão REAL com Claude Code (`realtests/real_mission.py`, evidência em `evidence/`): morte brusca do motor, recuperação autônoma, correção automática em 4 tentativas.
 - 79 testes (4 novos). **Auditoria independente real e troca Claude<->Codex reais seguem pendentes** (Codex sem cota até 12/12; DeepSeek sem chave).
+
+## 0.5.0-alpha — 2026-12-09
+- 5 garantias: Job Object, execução em cópia + sync_back controlado, segredos em commit/push (falha fechada) + hooks, validação de dependências (`motor deps`), permissões imutáveis + conferência de configs dos executores.
+- Corrigido: a varredura pré-push falhava aberta (erro do git virava "limpo"); agora falha fechada.
+- Guarda externa (`motor/guard.py`) e definição do Agendador (`motor guard-xml`): **gerada, não instalada**; ver `docs/WINDOWS_SCHEDULER.md`.
+- Política revisada (hash do arquivo, bytes LF fixados por `.gitattributes`): sem pip direto, sem editar `config/`/instruções, `--no-verify` negado.
+- 119 testes.

@@ -18,7 +18,13 @@ def alive(pid):
 
 
 class AutonomyTests(unittest.TestCase):
-    def test_engine_killed_midtask_supervisor_restarts_and_mission_completes_without_human_command(self):
+    def test_job_object_kills_executor_with_engine_and_mission_still_completes(self):
+        self._scenario(job=True)
+
+    def test_without_job_isolation_orphan_is_killed_on_recovery(self):
+        self._scenario(job=False)
+
+    def _scenario(self, job):
         if os.name != "nt":
             self.skipTest("teste de órfão calibrado para Windows (taskkill)")
         e = Env(vcs=False); self.addCleanup(e.cleanup)
@@ -31,7 +37,7 @@ class AutonomyTests(unittest.TestCase):
         e.mission([e.task("T1", executor="exec-x")])
         env = {**os.environ, "MOTOR_DB": os.path.join(e.tmp, "m.db"), "MOTOR_ADAPTERS": cfg_path,
                "MOTOR_HEARTBEAT": os.path.join(e.tmp, "hb"),
-               "MOTOR_CFG": json.dumps({"use_vcs": False, "require_push": False, "lease_ttl": 3, "check_interval": 1, "instructions": []})}
+               "MOTOR_CFG": json.dumps({"use_vcs": False, "require_push": False, "lease_ttl": 3, "check_interval": 1, "instructions": [], "job_isolation": job})}
         sup = subprocess.Popen([PY, "-m", "motor.supervisor", "--", PY, "-m", "motor.cli", "daemon", "--workdir", e.ws,
                                 "--exit-when-idle", "--poll", "0.5"], cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(lambda: subprocess.run(["taskkill", "/PID", str(sup.pid), "/T", "/F"], capture_output=True))
@@ -49,7 +55,11 @@ class AutonomyTests(unittest.TestCase):
         self.assertTrue(alive(orphan))
         # MORTE BRUSCA do motor (sem /T): o executor filho fica órfão e vivo
         subprocess.run(["taskkill", "/PID", str(engine_pid), "/F"], capture_output=True)
-        time.sleep(0.5); self.assertTrue(alive(orphan), "o executor deveria ter ficado órfão")
+        time.sleep(1.5)
+        if job:
+            self.assertFalse(alive(orphan), "Job Object: o executor deve morrer junto com o motor")
+        else:
+            self.assertTrue(alive(orphan), "sem Job Object o executor fica órfão")
         # nenhum comando humano daqui em diante: só espera
         deadline = time.time() + 150
         while time.time() < deadline and db.one("SELECT state FROM tasks WHERE key='T1'")["state"] != "done":
@@ -57,8 +67,9 @@ class AutonomyTests(unittest.TestCase):
         st = db.one("SELECT state FROM tasks WHERE key='T1'")["state"]
         self.assertEqual(st, "done", f"missão não concluiu sozinha; estado={st}")
         self.assertTrue(db.rows("SELECT * FROM events WHERE kind='recovered'"))
-        self.assertTrue(db.rows("SELECT * FROM events WHERE kind='orphan_killed'"))
-        self.assertFalse(alive(orphan), "executor órfão deveria ter sido encerrado na recuperação")
+        if not job:
+            self.assertTrue(db.rows("SELECT * FROM events WHERE kind='orphan_killed'"))
+        self.assertFalse(alive(orphan), "nenhum executor órfão pode sobrar")
         self.assertEqual(db.get_ctl("paused"), None)                  # ninguém pausou/retomou manualmente
         self.assertEqual(db.one("SELECT verdict FROM audits")["verdict"], "aprovado")
         self.assertEqual(sup.wait(timeout=60), 0)

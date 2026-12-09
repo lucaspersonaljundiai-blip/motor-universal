@@ -4,7 +4,7 @@ from __future__ import annotations
 import json, os, shutil, subprocess, sys, threading, time, urllib.request, urllib.error
 from dataclasses import dataclass, field
 
-from . import credentials, security
+from . import credentials, sandbox, security
 
 
 @dataclass
@@ -40,6 +40,9 @@ def kill_pid_tree(pid):
         pass
 
 
+ISOLATE = {"max_processes": 64, "max_memory_mb": 6144, "enabled": True}   # ajustável pelo motor (cfg)
+
+
 def run_monitored(argv, cwd, env, stdin_text=None, timeout=600, on_activity=None, should_stop=None, shell=False, on_start=None):
     """Executa subprocesso emitindo sinais de atividade por linha de saída.
     should_stop() -> str|None permite ao watchdog abortar (stall/cancel)."""
@@ -49,6 +52,9 @@ def run_monitored(argv, cwd, env, stdin_text=None, timeout=600, on_activity=None
                                 stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", shell=shell)
     except (OSError, ValueError) as e:
         return Result(False, f"falha ao iniciar: {e}", seconds=0, returncode=None)
+    job = sandbox.JobObject(ISOLATE["max_processes"], ISOLATE["max_memory_mb"]) if ISOLATE.get("enabled") else None
+    if job is not None:
+        job.assign(proc)            # executor e todos os descendentes: kill-on-close, limite de processos e memória
     if on_start:
         on_start(proc.pid)
     chunks: list[str] = []
@@ -73,12 +79,16 @@ def run_monitored(argv, cwd, env, stdin_text=None, timeout=600, on_activity=None
         elif should_stop and (r := should_stop()):
             killed = r
         if killed:
+            if job is not None:
+                job.terminate()
             kill_tree(proc); break
     try:
         proc.wait(timeout=10)
     except Exception:
         pass
     th.join(timeout=5)
+    if job is not None:
+        job.close()                 # derruba qualquer processo em segundo plano que o executor tenha deixado
     out = "".join(chunks)
     return Result(proc.returncode == 0 and not killed, out, seconds=time.time() - t0, killed=killed, returncode=proc.returncode)
 
@@ -166,8 +176,10 @@ def detect_installed():
     cx = newest([os.path.join(la, "OpenAI", "Codex", "bin", "*", "codex.exe")]) or shutil.which("codex")
     out = []
     if cl:
-        out.append({"name": "claude-code", "argv": [cl, "-p", "--permission-mode", "acceptEdits", "--no-session-persistence"],
-                    "audit_argv": [cl, "-p", "--permission-mode", "plan", "--no-session-persistence"],
+        out.append({"name": "claude-code", "argv": [cl, "-p", "--permission-mode", "acceptEdits", "--no-session-persistence",
+                             "--allowedTools", "Read,Edit,Write,Glob,Grep", "--disallowedTools", "Bash,WebFetch,WebSearch"],
+                    "audit_argv": [cl, "-p", "--permission-mode", "plan", "--no-session-persistence",
+                                   "--allowedTools", "Read,Glob,Grep", "--disallowedTools", "Bash,Edit,Write,WebFetch,WebSearch"],
                     "capabilities": {"code": True, "audit": True, "plan": True, "vendor": "anthropic", "tools": ["editar", "shell"],
                                      "permissions": ["workspace"], "limits": "login existente do CLI oficial"}})
     if cx:

@@ -7,3 +7,12 @@
 - Pausa/emergência humana prevalecem; só o painel/CLI humano grava `paused=0`.
 - Credenciais fora do repositório (`~/.motor-universal`) ou variáveis de ambiente. Painel só em localhost com token.
 - Branch principal protegida no motor (commit direto recusado); proteção no GitHub deve ser ativada por Lucas.
+
+## Garantias de isolamento (v0.5)
+1. **Isolamento de processos:** executor e descendentes num Job Object do Windows (kill-on-close, limite de processos e memória), ambiente mínimo; se o motor morre, o executor morre.
+2. **Arquivos:** o executor roda numa CÓPIA do projeto (sem .git, state, .env, credenciais). Só volta ao projeto o que passa por `sync_back`: dentro do escopo, não protegido, não imutável, sem segredo, sem link.
+3. **Segredos:** varredura antes de cada commit (módulo e hook git) e de cada push (tudo o que seria publicado; falha fechada: erro na varredura aborta o push; hooks `pre-commit`/`pre-push` cobrem pushes manuais).
+4. **Dependências:** só via `py -m motor.cli deps`: allowlist, `==` fixado, sem URL/VCS/caminho/índice alternativo, anti-typosquatting, `--only-binary`, hashes quando exigidos. Instalação direta por pip/npm é negada na política.
+5. **Permissões imutáveis:** `.claude/`, `.codex/`, `CLAUDE.md`, `AGENTS.md`, `SECURITY.md`, `config/`, `docs/permissions*`, `state/`, `.git/` nunca são aplicados de volta; a tarefa só pode acrescentar proteções. Configurações de usuário/projeto dos executores são conferidas antes/depois (alteração = violação crítica). O manifesto de integridade do motor cobre `config/`, `docs/` e as instruções.
+Claude Code roda só com ferramentas de arquivo (sem Bash/web) e a auditoria em modo somente leitura; Codex usa o sandbox próprio (`workspace-write`/`read-only`).
+**Limite honesto:** sem isolamento de sistema de arquivos em nível de SO (AppContainer/contêiner): um executor malicioso ainda poderia LER arquivos do usuário fora da cópia. Registrado como lacuna.

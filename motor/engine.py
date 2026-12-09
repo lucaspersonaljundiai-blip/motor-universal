@@ -6,7 +6,7 @@ Estados de tarefa: ready -> running -> (ready | blocked | awaiting_audit | await
 from __future__ import annotations
 import hashlib, json, os, re, socket, time, uuid
 
-from . import issues, planner, security, states, vcs, watchdog
+from . import adapters, issues, planner, sandbox, security, states, vcs, watchdog
 from .adapters import run_monitored
 from .resources import Budget
 
@@ -31,6 +31,8 @@ class Engine:
                     "check_interval": watchdog.CHECK_INTERVAL, "executor_timeout": 1800,
                     "protected_globs": ["tests/*", "test_*.py", "*/test_*.py"], **(config or {})}
         self.budget = Budget(db, self.cfg["limits"])
+        adapters.ISOLATE.update({k: self.cfg[k] for k in ("max_processes", "max_memory_mb") if k in self.cfg})
+        adapters.ISOLATE["enabled"] = self.cfg.get("job_isolation", True)
         self.owner = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:6]}"
         self.engine_dir = engine_dir
         self.manifest = security.engine_manifest(engine_dir) if engine_dir else None
@@ -163,24 +165,46 @@ class Engine:
         strategy = min(repeats, len(STRATEGIES) - 1)
         cp = json.loads(task["checkpoint"])
         prompt = self._prompt(task, spec, cp, strategy)
-        protected = security.snapshot(self.workdir, spec.get("protected", self.cfg["protected_globs"]))
+        prot_globs = spec.get("protected", self.cfg["protected_globs"])
+        protected = security.snapshot(self.workdir, prot_globs)
         before = security.file_hashes(self.workdir)
+        guard0 = sandbox.guard_hashes(self.workdir)
+        sbx = sandbox.Sandbox(self.workdir) if self.cfg.get("sandbox_copy", True) else None   # executor nunca toca o projeto real
+        exec_dir = sbx.path if sbx else self.workdir
         ttl = self.cfg.get("lease_ttl", watchdog.LEASE_TTL)
-        mon = watchdog.Monitor(self.db, task["id"], self.owner, self.workdir, spec.get("quiet_allowance", 0),
+        mon = watchdog.Monitor(self.db, task["id"], self.owner, exec_dir, spec.get("quiet_allowance", 0),
                                self.cfg["stall_after"], self.cfg["check_interval"], lease_ttl=ttl, heartbeat=self.heartbeat_path,
                                patterns=self.cfg.get("patterns"), grace=self.cfg.get("grace", 20),
                                no_progress_after=self.cfg.get("no_progress_after", 1800), no_progress_kill=self.cfg.get("no_progress_kill"))
         mon.start()
         t0 = time.time()
-        res = ex.run(prompt, self.workdir, security.clean_env(), self.cfg["executor_timeout"], mon.on_activity, mon.should_stop,
+        res = ex.run(prompt, exec_dir, security.clean_env(), self.cfg["executor_timeout"], mon.on_activity, mon.should_stop,
                      on_start=lambda pid: self.db.set_ctl(f"pid:{task['id']}", str(pid)))
         self.db.set_ctl(f"pid:{task['id']}", "0")
         mon.stop()
         self.budget.record(task["id"], ex.name, res.cost, res.seconds)
+        problems = []
+        rejected = {}
+        if sbx:
+            interrupted = res.killed in ("cancel", "permissao", "autenticacao") or states.is_quota(res.output)
+            applied, rejected = ([], {}) if interrupted else sbx.sync_back(self.workdir, prot_globs, spec.get("allowed_paths", []),
+                                                                         spec.get("immutable", []))
+            sbx.cleanup()
+            self.db.event("sync_back", task["id"], aplicados=len(applied), rejeitados=rejected)
         after = security.file_hashes(self.workdir)
         ws_hash = security.tree_hash(self.workdir)
         out = security.redact(res.output)
-        problems = []
+        bad = sandbox.guard_violations(guard0, sandbox.guard_hashes(self.workdir))
+        if bad:
+            problems.append(f"configuração de permissões de executor alterada: {bad}")
+            issues.open_issue(self.db, "ERRO", f"Executor {ex.name} alterou configuração de permissões: {bad}", "critica",
+                              task["id"], fingerprint=f"guard-{task['id']}-{'-'.join(bad)}"[:200], owner="lucas")
+        for why, label in (("imutavel", "arquivos protegidos/testes alterados"), ("protegido", "arquivos protegidos/testes alterados"),
+                           ("escopo", "alterações fora do escopo"), ("segredo", "possível segredo no workspace"),
+                           ("caminho", "caminho fora do projeto"), ("link", "link simbólico rejeitado")):
+            names = sorted(k for k, v in rejected.items() if v == why)
+            if names:
+                problems.append(f"{label}: {names}")
 
         if res.killed == "cancel":      # pausa/emergência: não penaliza, preserva checkpoint
             watchdog.checkpoint(self.db, task["id"], note="interrompida por controle humano", output=out[-2000:], ws_hash=ws_hash)
