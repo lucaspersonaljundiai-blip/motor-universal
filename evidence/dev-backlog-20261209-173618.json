@@ -1,0 +1,77 @@
+{
+ "quando": "2026-12-09 17:36:18",
+ "ambiente": "desenvolvimento isolado (clone proprio, remoto local, banco proprio, motor de copia congelada); executor Claude Code",
+ "tarefas": [
+  {
+   "key": "RELLIST",
+   "state": "awaiting_audit",
+   "executor": "claude-code",
+   "attempts": 1
+  },
+  {
+   "key": "RELDOC",
+   "state": "awaiting_audit",
+   "executor": "claude-code",
+   "attempts": 1
+  }
+ ],
+ "tentativas": [
+  {
+   "task_id": 1,
+   "estrategia": 0,
+   "resultado": "ok"
+  },
+  {
+   "task_id": 2,
+   "estrategia": 0,
+   "resultado": "ok"
+  }
+ ],
+ "eventos": [
+  "sync_back",
+  "executor_unavailable",
+  "provisional_run",
+  "sync_back"
+ ],
+ "evidencias_do_motor": [
+  {
+   "task_id": 1,
+   "kind": "testes"
+  },
+  {
+   "task_id": 2,
+   "kind": "provisorio"
+  },
+  {
+   "task_id": 2,
+   "kind": "testes"
+  }
+ ],
+ "arquivos_por_tarefa": {
+  "RELLIST": [
+   "motor/cli.py",
+   "motor/release.py"
+  ],
+  "RELDOC": [
+   "docs/RELEASES.md"
+  ]
+ },
+ "execucao_provisoria": {
+  "RELDOC_sobre": [
+   "RELLIST"
+  ]
+ },
+ "auditorias": [
+  {
+   "auditor": "codex",
+   "verdict": "inconclusivo"
+  }
+ ],
+ "testes_de_aceite": "tests/test_dev_release_list.py (escrito antes, protegido): 4 de 4 OK no clone",
+ "versionamento": "nada commitado nem publicado (remoto de dev sem refs): aguarda auditoria independente",
+ "achados_do_processo": [
+  "tarefa que edita credentials* e impossivel por desenho (excluido da copia isolada e imutavel)",
+  "arquivos novos em tests/ sao rejeitados como protegidos: o teste deve ser escrito antes, fora do executor",
+  "tarefa PGPORT descartada: nao havia SQL especifico de SQLite fora de db.py"
+ ]
+}
