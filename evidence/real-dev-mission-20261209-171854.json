@@ -1,0 +1,193 @@
+{
+ "quando": "2026-12-09 17:18:53",
+ "linha_do_tempo": [
+  {
+   "evento": "planejamento",
+   "missao": 1,
+   "problemas_do_plano": [],
+   "ordem_declarada": [
+    "REPORT",
+    "STATS"
+   ],
+   "dependencias": {
+    "REPORT": [
+     "STATS"
+    ]
+   }
+  },
+  {
+   "evento": "motor_morto_a_forca",
+   "tarefa": "STATS",
+   "executor_orfao_vivo_antes": true,
+   "t": 5.6
+  },
+  {
+   "evento": "estado_final",
+   "t": 100.0,
+   "tarefas": [
+    {
+     "key": "REPORT",
+     "state": "awaiting_audit",
+     "executor": "claude-code",
+     "attempts": 1
+    },
+    {
+     "key": "STATS",
+     "state": "awaiting_audit",
+     "executor": "claude-code",
+     "attempts": 3
+    }
+   ]
+  }
+ ],
+ "tarefas": [
+  {
+   "key": "REPORT",
+   "state": "awaiting_audit",
+   "executor": "claude-code",
+   "attempts": 1
+  },
+  {
+   "key": "STATS",
+   "state": "awaiting_audit",
+   "executor": "claude-code",
+   "attempts": 3
+  }
+ ],
+ "tentativas": [
+  {
+   "id": 1,
+   "task_id": 2,
+   "executor": "claude-code",
+   "strategy": 0,
+   "started": 1796847447.4779246,
+   "ended": 1796847462.3533328,
+   "outcome": "falha",
+   "fingerprint": "2a4e0ee6416d",
+   "ws_hash": "0c1f9652b63a9a0232448804fba8ede78a69aa56f34e8994c025f70c97ec08c7",
+   "detalhe": "t recent call last):\\n  File \\\"<caminho>\", line 6, in test_longest_ignores_punctuation\\n    def test_longest_ignores_punctuation(self): self.assertEqual(stats.longest_word(\\\"oi, mundo!\\\"), \\\"mundo\\\")\\n                                                ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\\nAssertionError: 'mundo!' != 'mundo'\\n- mundo!\\n?      -\\n+ mundo\\n\\n\\n----------------------------------------------------------------------\\nRan 5 tests in 0.003s\\n\\nFAILED (failures=1)\\n\"}"
+  },
+  {
+   "id": 2,
+   "task_id": 2,
+   "executor": "claude-code",
+   "strategy": 1,
+   "started": 1796847470.0514834,
+   "ended": 1796847491.9859123,
+   "outcome": "falha",
+   "fingerprint": "2a4e0ee6416d",
+   "ws_hash": "0c1f9652b63a9a0232448804fba8ede78a69aa56f34e8994c025f70c97ec08c7",
+   "detalhe": "t recent call last):\\n  File \\\"<caminho>\", line 6, in test_longest_ignores_punctuation\\n    def test_longest_ignores_punctuation(self): self.assertEqual(stats.longest_word(\\\"oi, mundo!\\\"), \\\"mundo\\\")\\n                                                ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\\nAssertionError: 'mundo!' != 'mundo'\\n- mundo!\\n?      -\\n+ mundo\\n\\n\\n----------------------------------------------------------------------\\nRan 5 tests in 0.003s\\n\\nFAILED (failures=1)\\n\"}"
+  },
+  {
+   "id": 3,
+   "task_id": 2,
+   "executor": "claude-code",
+   "strategy": 2,
+   "started": 1796847492.0319538,
+   "ended": 1796847513.3906934,
+   "outcome": "ok",
+   "fingerprint": "",
+   "ws_hash": "fc5840afbb4459e90a89d5d2d0924eab3b3769952f32d1c2fdea2132006d47e5",
+   "detalhe": "{\"problems\": [], \"tail\": \".....\\n----------------------------------------------------------------------\\nRan 5 tests in 0.001s\\n\\nOK\\n\"}"
+  },
+  {
+   "id": 4,
+   "task_id": 1,
+   "executor": "claude-code",
+   "strategy": 0,
+   "started": 1796847514.439328,
+   "ended": 1796847528.870979,
+   "outcome": "ok",
+   "fingerprint": "",
+   "ws_hash": "38bc9b56bdbda1dd818e57ed40783e80b1e212966217984a63b0ded9650b25c4",
+   "detalhe": "{\"problems\": [], \"tail\": \"..\\n----------------------------------------------------------------------\\nRan 2 tests in 0.000s\\n\\nOK\\n\"}"
+  }
+ ],
+ "eventos": [
+  {
+   "kind": "recovered",
+   "data": "{\"reason\": \"lease expirada\"}"
+  },
+  {
+   "kind": "sync_back",
+   "data": "{\"aplicados\": 1, \"rejeitados\": {}}"
+  },
+  {
+   "kind": "sync_back",
+   "data": "{\"aplicados\": 0, \"rejeitados\": {}}"
+  },
+  {
+   "kind": "executor_unavailable",
+   "data": "{\"name\": \"codex\", \"why\": \"4:42 PM.\\nERROR: You\\u2019ve hit your usage limit. Upgrade to Pro (http<caminho> visit http<caminho> to purchase more credits or try again at Dec 12th, 2026 4:42 PM.\", \"secs\": 900}"
+  },
+  {
+   "kind": "sync_back",
+   "data": "{\"aplicados\": 0, \"rejeitados\": {}}"
+  },
+  {
+   "kind": "sync_back",
+   "data": "{\"aplicados\": 1, \"rejeitados\": {}}"
+  },
+  {
+   "kind": "provisional_run",
+   "data": "{\"sobre\": [\"STATS\"]}"
+  },
+  {
+   "kind": "sync_back",
+   "data": "{\"aplicados\": 1, \"rejeitados\": {}}"
+  }
+ ],
+ "auditorias": [],
+ "ocorrencias": [
+  {
+   "kind": "ERRO",
+   "descr": "Tarefa STATS: testes reprovados",
+   "owner": "None",
+   "state": "in_progress"
+  },
+  {
+   "kind": "PENDENCIA",
+   "descr": "codex indisponível (limite de uso/cota): 4:42 PM.\nERROR: You’ve hit your usage limit. Upgrade to Pro (http<caminho> visit http<caminho> to purchase more credits",
+   "owner": "motor",
+   "state": "open"
+  },
+  {
+   "kind": "PENDENCIA",
+   "descr": "Estagnação: tentativa sem nenhuma mudança real no workspace",
+   "owner": "None",
+   "state": "open"
+  },
+  {
+   "kind": "PENDENCIA",
+   "descr": "Auditoria independente indisponível para STATS; aprovação mantida pendente",
+   "owner": "None",
+   "state": "open"
+  },
+  {
+   "kind": "PENDENCIA",
+   "descr": "Auditoria independente indisponível para REPORT; aprovação mantida pendente",
+   "owner": "None",
+   "state": "open"
+  }
+ ],
+ "testes_finais_por_modulo": {
+  "stats": [
+   "OK"
+  ],
+  "report": [
+   "OK"
+  ]
+ },
+ "arquivos_criados": [
+  "report.py",
+  "stats.py"
+ ],
+ "orfao_encerrado": true,
+ "versionamento": {
+  "head_base": "cc2e7568cb",
+  "head_agora": "cc2e7568cb",
+  "remoto_refs_vazio": true,
+  "nota": "o motor só commita/publica depois de auditoria INDEPENDENTE aprovada; sem auditor independente disponível a tarefa fica em awaiting_audit (nada simulado)"
+ }
+}
