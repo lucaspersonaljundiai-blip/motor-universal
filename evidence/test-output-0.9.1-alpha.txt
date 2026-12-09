@@ -1,0 +1,5 @@
+Suite completa em 2026-12-09 17:16:39 (0.9.1-alpha, worktree motor/provisional):
+----------------------------------------------------------------------
+Ran 176 tests in 265.789s
+
+OK

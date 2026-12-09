@@ -96,3 +96,51 @@ class Provisional(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EffectiveProgress(unittest.TestCase):
+    def setUp(self):
+        import time
+        from motor import activity
+        self.a, self.time = activity, time
+        self.e = Env(); self.addCleanup(self.e.cleanup)
+
+    def test_no_active_mission_is_no_backlog(self):
+        self.assertEqual(self.a.effective_progress(self.e.db)["continuidade"], "sem_backlog")
+
+    def test_ready_task_with_no_artifacts_is_flagged_as_defect(self):
+        e = self.e; e.mission([e.task("A", test_cmd=EXISTS("a.txt"))])
+        p = self.a.effective_progress(e.db)
+        self.assertEqual(p["continuidade"], "DEFEITO_parado_com_trabalho_disponivel"); self.assertEqual(p["tarefas_prontas"], 1)
+
+    def test_real_run_produces_checkpoints_tests_and_counts_as_progress(self):
+        e = self.e; e.mission([e.task("A", test_cmd=EXISTS("a.txt"))])
+        e.engine([e.agent("ex", "filewriter.py", "a.txt=1")]).step()
+        p = self.a.effective_progress(e.db)
+        self.assertEqual(p["continuidade"], "progredindo"); self.assertIn("teste", p["artefatos_na_janela"])
+
+    def test_known_block_waiting_for_auditor_is_not_a_defect_and_lists_the_block(self):
+        e = self.e; e.mission([e.task("A", test_cmd=EXISTS("a.txt"))])
+        e.engine([e.agent("ex", "filewriter.py", "a.txt=1")]).step()           # A -> awaiting_audit (sem auditor)
+        p = self.a.effective_progress(e.db, now=self.time.time() + 10 ** 5)    # muito tempo depois, sem novos artefatos
+        self.assertEqual(p["continuidade"], "bloqueio_conhecido_aguardando_recurso")
+        self.assertEqual(p["bloqueios_conhecidos"][0]["tipo"], "auditoria_independente_pendente")
+
+    def test_live_agent_process_without_effective_progress_is_not_work(self):
+        e = self.e; e.mission([e.task("A", test_cmd=EXISTS("a.txt"))])
+        s = self.a.snapshot(e.ws, e.db, window=10, procs={"claude.exe": 1}, now=self.time.time() + 10 ** 5)
+        self.assertEqual(s["estado"], "processo_vivo_sem_progresso_efetivo")
+
+    def test_unavailable_auditor_is_not_retried_while_blocked(self):
+        e = self.e; e.mission([e.task("A", test_cmd=EXISTS("a.txt"))])
+        marker = f"{e.tmp}/auditor_called.txt"
+        e.engine([e.agent("ex", "filewriter.py", "a.txt=1")]).step()
+        e.db.set_ctl("unavail:aud", str(self.time.time() + 3600))             # cota esgotada: indisponivel por 1 h
+        sc = f"{e.tmp}/aud.py"; open(sc, "w").write(f"open(r'{marker}','a').write('x')\nprint('VEREDITO: APROVADO')\n")
+        from motor.adapters import CommandAdapter
+        aud = CommandAdapter("aud", [PY, sc], {"code": False, "audit": True, "vendor": "aud"})
+        eng = e.engine([e.agent("ex", "filewriter.py", "a.txt=1"), aud])
+        for _ in range(5): eng.step()
+        import os
+        self.assertFalse(os.path.exists(marker), "tentou auditar com auditor sabidamente indisponivel")
+        self.assertEqual(e.db.one("SELECT state FROM tasks WHERE key='A'")["state"], "awaiting_audit")

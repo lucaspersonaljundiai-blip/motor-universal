@@ -313,7 +313,12 @@ class ActivityTests(unittest.TestCase):
         s = self.snap(); self.assertEqual(s["estado"], "aguardando_humano"); self.assertEqual(s["pedidos_humanos_pendentes"], ["autenticacao"])
 
     def test_agent_process_alive_without_writes_is_silent_work_not_idle(self):
-        self.assertEqual(self.snap(procs={"claude.exe": 1, "python.exe": 2})["estado"], "trabalho_em_andamento_silencioso")
+        # sem tarefa em execução nem artefato de progresso, processo vivo NAO e trabalho (heartbeat/processo nao bastam)
+        self.assertEqual(self.snap(procs={"claude.exe": 1, "python.exe": 2})["estado"], "processo_vivo_sem_progresso_efetivo")
+        # com tarefa realmente 'running' (executor trabalhando em silencio) continua sendo trabalho silencioso
+        self.e.db.insert("missions", title="m", text="", created=0)
+        self.e.db.insert("tasks", mission_id=1, key="X", title="x", state="running", updated=0)
+        self.assertEqual(self.snap(procs={"claude.exe": 1})["estado"], "trabalho_em_andamento_silencioso")
 
     def test_nothing_happening_is_idle_open_session(self):
         self.assertEqual(self.snap()["estado"], "sessao_aberta_ociosa")

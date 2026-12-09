@@ -55,5 +55,56 @@ def snapshot(workdir, db=None, window=600, procs=None, now=None):
         state = "aguardando_humano"
     else:
         state = "sessao_aberta_ociosa"
-    return {"estado": state, "janela_s": window, **w, "ultimo_commit_ha_s": commit_age, "processos": procs,
+    prog = effective_progress(db, window, now) if db is not None else None
+    if state == "trabalho_em_andamento_silencioso" and prog and prog["continuidade"] != "progredindo":
+        state = "processo_vivo_sem_progresso_efetivo"   # processo/heartbeat não contam como progresso
+    return {"estado": state, "progresso_efetivo": prog, "janela_s": window, **w, "ultimo_commit_ha_s": commit_age, "processos": procs,
             "pedidos_humanos_pendentes": sorted({p["kind"] for p in pending})}
+
+
+def _age(db, q, now, p=()):
+    r = db.one(q, p)
+    return round(now - r["t"]) if r and r["t"] else None
+
+
+def effective_progress(db, window=900, now=None):
+    """Progresso EFETIVO = artefatos gravados pelo motor (checkpoint, teste, commit/sync, tentativa concluída), nunca só
+    processo vivo ou heartbeat. Devolve idades (s) e, em 'continuidade', se o motor está parado COM trabalho disponível
+    (defeito), parado por bloqueio conhecido (espera legítima, sem repetir tentativas) ou sem backlog."""
+    from . import planner
+    now = now or time.time()
+    ages = {
+        "checkpoint": _age(db, "SELECT MAX(ts) t FROM events WHERE kind='checkpoint'", now),
+        "teste": _age(db, "SELECT MAX(ts) t FROM evidence WHERE kind='testes'", now),
+        "commit": _age(db, "SELECT MAX(ts) t FROM evidence WHERE kind='commit'", now),
+        "sincronizacao": _age(db, "SELECT MAX(ts) t FROM events WHERE kind='sync_back'", now),
+        "tentativa": _age(db, "SELECT MAX(ended) t FROM attempts", now),
+    }
+    recent = {k: v for k, v in ages.items() if v is not None and v <= window}
+    blocks = []
+    for k, v in ((r["key"], r["value"]) for r in db.rows("SELECT key,value FROM control WHERE key LIKE 'unavail:%'")):
+        try:
+            until = float(v)
+        except ValueError:
+            continue
+        if until > now:
+            blocks.append({"tipo": "executor_indisponivel", "nome": k.split(":", 1)[1], "retomada_automatica_em_s": round(until - now)})
+    for t in db.rows("SELECT key FROM tasks WHERE state='awaiting_audit'"):
+        blocks.append({"tipo": "auditoria_independente_pendente", "tarefa": t["key"], "retomada": "automatica quando houver auditor"})
+    for a in db.rows("SELECT kind FROM approvals WHERE state='pending'"):
+        blocks.append({"tipo": "decisao_humana", "kind": a["kind"]})
+    m = db.one("SELECT id FROM missions WHERE state='active' ORDER BY id LIMIT 1")
+    ready = len(planner.ready_tasks(db, m["id"])) if m else 0
+    running = bool(db.one("SELECT id FROM tasks WHERE state='running'"))
+    if not m:
+        cont = "sem_backlog"                              # nada a fazer: o motor não tem missão ativa
+    elif recent or running:
+        cont = "progredindo"
+    elif ready:
+        cont = "DEFEITO_parado_com_trabalho_disponivel"   # há tarefa pronta e nenhum artefato de progresso na janela
+    elif blocks:
+        cont = "bloqueio_conhecido_aguardando_recurso"    # espera legítima: não repetir tentativa até o recurso voltar
+    else:
+        cont = "concluido_ou_ocioso"
+    return {"continuidade": cont, "janela_s": window, "idade_ultimo_artefato_s": ages, "artefatos_na_janela": sorted(recent),
+            "tarefas_prontas": ready, "bloqueios_conhecidos": blocks}

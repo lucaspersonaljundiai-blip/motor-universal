@@ -68,3 +68,6 @@ Autonomia sem comando de retomada (complemento da missão):
 
 ## 0.9.0-alpha — 2026-12-09
 - Continuidade provisoria: dependentes de uma tarefa em `awaiting_audit`/`awaiting_push` continuam rodando (em copia isolada), mas NAO podem alterar os arquivos da dependencia nao aprovada, NAO sao auditadas/commitadas/publicadas antes dela, e cada commit contem apenas os arquivos da propria tarefa. Auditoria reprovada invalida (recursivamente) o que rodou sobre ela: volta a `ready` para refazer e retestar, com evidencia `invalidado`. Evidencia `provisorio` e evento `provisional_run` a cada execucao provisoria. A fila de auditoria retoma sozinha quando um auditor independente volta. Desligavel com `provisional: false`. Nenhuma aprovacao simulada; nenhuma API nova. 7 testes.
+
+## 0.9.1-alpha — 2026-12-09
+- `activity.effective_progress`: continuidade medida por artefatos (checkpoint, teste, sincronizacao, commit, tentativa) e nao por processo/heartbeat; detecta `DEFEITO_parado_com_trabalho_disponivel`, lista bloqueios conhecidos com a retomada automatica e prova que recurso indisponivel nao e re-tentado. `docs/CONTINUITY.md` registra a causa raiz (backlog fora do motor). 6 testes.
