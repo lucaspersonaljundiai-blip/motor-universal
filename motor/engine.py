@@ -78,12 +78,15 @@ class Engine:
             return "sem-missão"
         waiting = False
         for t in self.db.rows("SELECT * FROM tasks WHERE mission_id=? AND state IN ('awaiting_audit','awaiting_push') ORDER BY prio", (m["id"],)):
+            if planner.pending_deps(self.db, t):
+                waiting = True          # dependente provisória: retida até as dependências serem aprovadas (nada é publicado antes)
+                continue
             r = self._finalize(t) if t["state"] == "awaiting_push" else self._audit_stage(t, retry=True)
             if r in ("auditoria-pendente", "publicacao-pendente", "commit-falhou", "auditoria-inconclusiva"):
                 waiting = True          # depende de recurso externo: segue com as tarefas independentes
                 continue
             return r
-        ready = planner.ready_tasks(self.db, m["id"])
+        ready = planner.ready_tasks(self.db, m["id"], self.cfg.get("provisional", True))
         if not ready and waiting:
             return "pendente-externo"
         if not ready:
@@ -175,6 +178,17 @@ class Engine:
         protected = security.snapshot(self.workdir, prot_globs)
         before = security.file_hashes(self.workdir)
         guard0 = sandbox.guard_hashes(self.workdir)
+        prov = planner.pending_deps(self.db, task)
+        extra_immut = list(spec.get("immutable", []))
+        if prov:                    # continuidade provisória: roda isolada e NÃO pode alterar arquivos das dependências não aprovadas
+            for d in prov:
+                dt = self.db.one("SELECT id FROM tasks WHERE mission_id=? AND key=?", (task["mission_id"], d))
+                extra_immut += json.loads(self.db.get_ctl(f"files:{dt['id']}") or "[]")
+            self.db.set_ctl(f"prov:{task['id']}", json.dumps(prov))
+            self._evidence(task["id"], "provisorio", f"execucao provisoria sobre dependencias nao aprovadas: {prov}")
+            self.db.event("provisional_run", task["id"], sobre=prov)
+        else:
+            self.db.set_ctl(f"prov:{task['id']}", "")
         sbx = sandbox.Sandbox(self.workdir) if self.cfg.get("sandbox_copy", True) else None   # executor nunca toca o projeto real
         exec_dir = sbx.path if sbx else self.workdir
         ttl = self.cfg.get("lease_ttl", watchdog.LEASE_TTL)
@@ -194,8 +208,11 @@ class Engine:
         if sbx:
             interrupted = res.killed in ("cancel", "permissao", "autenticacao") or states.is_quota(res.output)
             applied, rejected = ([], {}) if interrupted else sbx.sync_back(self.workdir, prot_globs, spec.get("allowed_paths", []),
-                                                                         spec.get("immutable", []))
+                                                                         extra_immut)
             sbx.cleanup()
+            if applied:
+                old = set(json.loads(self.db.get_ctl(f"files:{task['id']}") or "[]"))
+                self.db.set_ctl(f"files:{task['id']}", json.dumps(sorted(old | set(applied))))
             self.db.event("sync_back", task["id"], aplicados=len(applied), rejeitados=rejected)
         after = security.file_hashes(self.workdir)
         ws_hash = security.tree_hash(self.workdir)
@@ -373,9 +390,26 @@ class Engine:
                               fingerprint=f"aud-{task['id']}-{fingerprint(notes)}")
             cp = json.loads(task["checkpoint"]); cp.update(output=notes[-1500:], problems=["auditoria reprovada"])
             self.db.update("tasks", task["id"], state="ready", checkpoint=cp)       # passo 13: corrigir reprovações
+            self._invalidate_dependents(task, "auditoria reprovou a dependência")
             return "auditoria-reprovada"
         self.db.update("tasks", task["id"], state="awaiting_audit")
         return "auditoria-inconclusiva"
+
+    def _invalidate_dependents(self, task, why):
+        """Se a dependência precisa mudar, tudo que rodou provisoriamente sobre ela perde validade: volta a 'ready' para
+        refazer/retestar (recursivo). O trabalho antigo fica registrado como evidência 'invalidado'."""
+        for d in self.db.rows("SELECT * FROM tasks WHERE mission_id=? AND state IN ('awaiting_audit','awaiting_push','ready','blocked')", (task["mission_id"],)):
+            if task["key"] not in json.loads(d["deps"]):
+                continue
+            used = json.loads(self.db.get_ctl(f"prov:{d['id']}") or "[]")
+            if task["key"] not in used:
+                continue
+            self._evidence(d["id"], "invalidado", f"{why}: {task['key']}; resultado provisorio descartado e sera refeito/retestado")
+            self.db.event("provisional_invalidated", d["id"], por=task["key"])
+            self.db.set_ctl(f"prov:{d['id']}", "")
+            if d["state"] in ("awaiting_audit", "awaiting_push"):
+                self.db.update("tasks", d["id"], state="ready")
+            self._invalidate_dependents(d, why)
 
     # ---------- commit / publicação / conclusão ----------
     def _finalize(self, task):
@@ -383,7 +417,9 @@ class Engine:
         if self.cfg["use_vcs"]:
             try:
                 vcs.ensure_work_branch(self.workdir, self.cfg["branch"])
-                sha = vcs.commit(self.workdir, f"[motor] {task['key']}: {task['title']}\n\nTestes e auditoria independente aprovados.") or ""
+                own = json.loads(self.db.get_ctl(f"files:{task['id']}") or "[]")
+                sha = vcs.commit(self.workdir, f"[motor] {task['key']}: {task['title']}\n\nTestes e auditoria independente aprovados.",
+                                 paths=own or None) or ""        # só os arquivos desta tarefa: nunca publica o provisório de outra
             except vcs.VcsError as e:
                 issues.open_issue(self.db, "PENDENCIA", f"Commit falhou em {task['key']}: {e}", "alta", task["id"], fingerprint=f"commit-{task['id']}")
                 return "commit-falhou"

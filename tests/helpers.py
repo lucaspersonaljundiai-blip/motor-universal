@@ -41,6 +41,9 @@ SCRIPTS = {
     # cria neto que dorme e grava seu pid, depois dorme
     "spawner.py": ("import subprocess,sys,time\nc=subprocess.Popen([sys.executable,'-c','import time;time.sleep(120)'])\n"
                    "open(sys.argv[1],'w').write(str(c.pid))\nprint('neto criado',flush=True)\ntime.sleep(120)\n"),
+    # escreve os arquivos nomeados (nome=conteudo ...) — para tarefas encadeadas
+    "filewriter.py": "import sys\nfor a in sys.argv[1:]:\n    n,c=a.split('=',1); open(n,'w').write(c)\n",
+    "stepwriter.py": "import sys,os\nfor a in sys.argv[1:]:\n    n,c=a.split('=',1)\n    if not os.path.exists(n):\n        open(n,'w').write(c); break\n",
     "talker.py": "print('estou trabalhando muito')\n",
 }
 

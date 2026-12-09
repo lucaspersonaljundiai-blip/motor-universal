@@ -20,3 +20,6 @@ Sinais de **atividade** (saída, mudança no workspace) provam vida; **progresso
 - **Desenvolvimento:** árvore de trabalho / worktree; edição livre; o daemon NÃO a lê.
 - **Testes:** suíte roda em cópias isoladas (tempdirs); a release candidata é validada (manifesto SHA-256 + selo fora da pasta) antes de ser promovida.
 - **Produção:** somente a release congelada (`state/releases/<sha>`), com cwd = release; o manifesto de integridade do motor é o da release. Atualização = `py -m motor.cli release` (cria, valida, promove, guarda a anterior). A guarda revalida a release antes de cada início, faz **rollback** automático se ela estiver adulterada ou se o daemon morrer em até 120 s após atualizar, e marca a ruim (`BAD`). Comandos: `release`, `release verify`, `release rollback`.
+
+## Continuidade provisória (v0.9)
+Dependência em `awaiting_audit/awaiting_push` libera as dependentes para rodar isoladas (`prov:<id>` registra sobre quê). Garantias: (1) arquivos da dependência são imutáveis para a dependente; (2) dependente só é auditada/commitada depois que TODAS as dependências estão `done`; (3) commit por caminhos da própria tarefa (`files:<id>`), então código não auditado nunca é publicado junto; (4) reprovação invalida recursivamente as dependentes provisórias; (5) auditor independente continua obrigatório para `done`.

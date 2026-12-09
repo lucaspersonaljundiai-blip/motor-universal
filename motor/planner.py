@@ -71,9 +71,20 @@ def create_mission(db, source: str, title=None):
     return mid, problems
 
 
-def ready_tasks(db, mission_id):
-    """Tarefas prontas: dependências 'done', não bloqueadas. Bloqueada não trava as independentes."""
-    done = {r["key"] for r in db.rows("SELECT key FROM tasks WHERE mission_id=? AND state='done'", (mission_id,))}
+PROVISIONAL_OK = ("awaiting_audit", "awaiting_push")      # trabalho pronto e testado, só falta aprovação/publicação
+
+
+def pending_deps(db, task):
+    """Chaves das dependências que ainda NÃO estão 'done' (a tarefa só pode rodar de forma provisória sobre elas)."""
+    done = {r["key"] for r in db.rows("SELECT key FROM tasks WHERE mission_id=? AND state='done'", (task["mission_id"],))}
+    return [d for d in json.loads(task["deps"]) if d not in done]
+
+
+def ready_tasks(db, mission_id, provisional=True):
+    """Tarefas prontas: dependências 'done' — ou, com provisional=True, aguardando auditoria/publicação (continuidade
+    provisória: o resultado fica retido até a dependência ser aprovada). Bloqueada não trava as independentes."""
+    ok = ("done",) + (PROVISIONAL_OK if provisional else ())
+    done = {r["key"] for r in db.rows(f"SELECT key FROM tasks WHERE mission_id=? AND state IN ({','.join('?' * len(ok))})", (mission_id, *ok))}
     out = []
     for t in db.rows("SELECT * FROM tasks WHERE mission_id=? AND state='ready' ORDER BY prio,id", (mission_id,)):
         if all(d in done for d in json.loads(t["deps"])):
