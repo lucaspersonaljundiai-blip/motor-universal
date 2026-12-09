@@ -64,8 +64,13 @@ def main():
            "MOTOR_CFG": json.dumps({"lease_ttl": 8, "check_interval": 2, "executor_timeout": 900, "quota_backoff": 900, "instructions": []})}
     log = [{"evento": "planejamento", "missao": mid, "problemas_do_plano": problems,
             "ordem_declarada": ["REPORT", "STATS"], "dependencias": {"REPORT": ["STATS"]}}]
-    sup = subprocess.Popen([PY, "-m", "motor.supervisor", "--", PY, "-m", "motor.cli", "daemon", "--workdir", ws, "--poll", "1"],
-                           cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # o motor roda de uma COPIA CONGELADA do commit (como em producao): editar a arvore de trabalho durante a missao nao a derruba
+    frozen = os.path.join(tmp, "motor-frozen"); os.makedirs(frozen)
+    import io, zipfile
+    z = subprocess.run(["git", "-C", ROOT, "archive", "--format=zip", "HEAD"], capture_output=True).stdout
+    zipfile.ZipFile(io.BytesIO(z)).extractall(frozen)
+    sup = subprocess.Popen([PY, "-P", "-m", "motor.supervisor", "--", PY, "-P", "-m", "motor.cli", "daemon", "--workdir", ws, "--poll", "1"],
+                           cwd=frozen, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     t0 = time.time(); orphan = None
     try:
         while time.time() - t0 < 180:                                   # espera o executor REAL da 1a tarefa e derruba o motor

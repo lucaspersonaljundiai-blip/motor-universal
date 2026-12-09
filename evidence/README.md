@@ -10,3 +10,5 @@ Quando a cota do Codex voltar, o daemon retoma sozinho (espera expira e o audito
 
 ## Missao real de desenvolvimento #1 (real-dev-mission-20261209-171409.json)
 Executor Claude Code, ambiente isolado (tempdir, banco e remoto proprios). STATS: 2 falhas no requisito oculto (pontuacao), correcao na 3a tentativa, queda forcada do motor e recuperacao (evento `recovered`, orfao encerrado). Auditoria: Codex `inconclusivo` (cota); tarefa em `awaiting_audit`, nada publicado (remoto vazio). REPORT nao rodou: a versao testada ainda exigia dependencia `done`; corrigido na 0.9.0 (continuidade provisoria) e reexecutado na missao #2.
+## Missao real de desenvolvimento #2 (real-dev-mission-20261209-171854.json)
+Mesmo cenario, com continuidade provisoria (0.9.0). STATS: 2 falhas, correcao na 3a, recuperacao apos queda forcada. REPORT (depende de STATS, ainda sem auditoria) rodou em isolamento (`provisional_run`), 1a tentativa ok, testes OK. Ambas em `awaiting_audit`; auditorias vazias (nenhum auditor independente disponivel); remoto vazio: nada nao auditado foi publicado. Pendente: auditoria independente e commit pos-auditoria (Codex sem cota ate 12/12 16:42).
