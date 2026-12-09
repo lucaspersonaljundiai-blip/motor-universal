@@ -59,3 +59,6 @@ Autonomia sem comando de retomada (complemento da missão):
 
 ## 0.6.3-alpha — 2026-12-09
 - Corrigida a causa real do falso positivo de integridade: `python -m` poe o cwd antes do PYTHONPATH, entao o daemon (cwd na arvore de trabalho) importava codigo NAO congelado. Agora o daemon roda com cwd = release e o comando padrao usa `-P`. Testes cobrem cwd=release. Requer reiniciar a guarda e criar nova release (decisao do Lucas).
+
+## 0.7.0-alpha — 2026-12-09
+- Ambientes separados (dev / testes / producao) e atualizacao controlada: manifesto SHA-256 da release + selo fora da pasta, validacao antes de promover e antes de cada inicio, rollback automatico (release adulterada ou daemon morre em 120 s apos atualizar), release ruim marcada. 7 testes novos.

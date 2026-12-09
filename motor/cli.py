@@ -47,8 +47,15 @@ def main(argv=None):
         return 0
     if a.cmd == "release":        # congela o commit atual; a guarda troca o daemon para esta versão
         from . import release
-        short, path = release.create(ROOT, os.path.join(ROOT, "state"))
-        print(f"release {short} criada (somente conteúdo commitado)"); return 0
+        st = os.path.join(ROOT, "state")
+        if a.arg == "verify":
+            cur = release.current(st)[0]
+            bad = release.verify(st, cur) if cur else ["sem_release"]
+            print(json.dumps({"release": cur, "violacoes": bad}, ensure_ascii=False)); return 0 if not bad else 1
+        if a.arg == "rollback":
+            rb = release.rollback(st); print(f"rollback para {rb[0]}" if rb[0] else "rollback indisponível"); return 0 if rb[0] else 1
+        short, path = release.create(ROOT, st)
+        print(f"release {short} criada, validada e promovida (anterior guardada para rollback)"); return 0
     if a.cmd == "activity":       # somente leitura: usado por supervisão externa
         from . import activity
         d = Db(a.db)

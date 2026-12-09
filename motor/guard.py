@@ -44,7 +44,7 @@ class Guard:
         self.lock_path = os.path.join(self.state, "guard.lock")
         self.log_path = os.path.join(self.state, "guard.log")
         self.hb_timeout, self.interval, self.clock = hb_timeout, interval, clock
-        self.proc = None; self.job = None; self.started_at = 0.0; self.restarts = 0; self.release_id = None
+        self.proc = None; self.job = None; self.started_at = 0.0; self.restarts = 0; self.release_id = None; self.update_at = None
 
     # ---- log / lock
     def log(self, event, **kv):
@@ -123,7 +123,23 @@ class Guard:
             env.setdefault("MOTOR_ADAPTERS", os.path.join(ROOT, "config", "adapters.json"))
         return env
 
+    def ensure_release_ok(self):
+        """Valida a integridade da release atual ANTES de executar; corrompida/ruim -> rollback. False = nada seguro p/ rodar."""
+        short = release.current(self.state)[0]
+        if short is None:
+            return True                                      # sem release: modo árvore (desenvolvimento)
+        bad = release.verify(self.state, short) or (["marcada_ruim"] if release.is_bad(self.state, short) else [])
+        if not bad:
+            return True
+        self.log("release_reprovada", release=short, motivos=";".join(bad)[:200])
+        rb = release.rollback(self.state)
+        if rb[0]:
+            self.log("rollback", de=short, para=rb[0]); return True
+        self.log("rollback_indisponivel", release=short); return False
+
     def start_daemon(self, reason):
+        if not self.ensure_release_ok():
+            self.proc = None; return
         self.job = sandbox.JobObject(max_processes=512, max_memory_mb=16384)
         env = self.build_env()
         cwd = self.workdir if os.path.isdir(self.workdir) else ROOT
@@ -137,6 +153,7 @@ class Guard:
         if self.job is not None:
             self.job.assign(self.proc)
         self.started_at = self.clock()
+        self.update_at = self.started_at if reason == "atualizacao" else self.update_at
         self.log("daemon_iniciado", reason=reason, pid=self.proc.pid, release=self.release_id or "arvore")
 
     def run_once(self):
@@ -148,7 +165,7 @@ class Guard:
                 self.stop_daemon("atualizacao")
                 if (h := self.human_halt()):
                     return h
-                self.start_daemon("atualizacao"); return "atualizado"
+                self.start_daemon("atualizacao"); return "atualizado" if self.proc else "release_invalida"
             if self.hb_age() > self.hb_timeout:
                 self.log("falha_detectada", tipo="heartbeat_obsoleto", idade=round(self.hb_age()))
                 self.stop_daemon("heartbeat")
@@ -158,14 +175,19 @@ class Guard:
             return "ok"
         crashed = self.proc is not None
         if crashed:
-            self.log("falha_detectada", tipo="daemon_morreu", rc=self.proc.returncode); self.proc = None
+            self.log("falha_detectada", tipo="daemon_morreu", rc=self.proc.returncode)
+            if self.update_at and self.clock() - self.update_at < 120 and self.release_id:
+                self.log("atualizacao_falhou", release=self.release_id)      # morreu logo após atualizar: reverte
+                rb = release.rollback(self.state)
+                self.log("rollback" if rb[0] else "rollback_indisponivel", de=self.release_id, para=rb[0] or "-")
+            self.update_at = None; self.proc = None
         h = self.human_halt()
         if h:
             self.log("nao_inicia", motivo=h)                 # a pausa/emergência de Lucas prevalece
             return h
         if crashed:
             self.restarts += 1; self.start_daemon("recuperacao_queda"); return "recuperado"
-        self.start_daemon("inicio"); return "iniciado"
+        self.start_daemon("inicio"); return "iniciado" if self.proc else "release_invalida"
 
     def loop(self):
         self.acquire(); self.log("guarda_iniciada", pid=os.getpid())

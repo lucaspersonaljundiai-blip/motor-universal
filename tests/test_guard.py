@@ -157,3 +157,74 @@ class ReleaseTests(unittest.TestCase):
 
     def test_default_command_isolates_cwd_from_sys_path(self):
         self.assertIn("-P", guard.default_command("C:/x"))
+
+
+class ControlledUpdate(unittest.TestCase):
+    def setUp(self):
+        from motor import release
+        self.rel = release
+        self.repo = tempfile.mkdtemp(); self.st = tempfile.mkdtemp()
+        self.git = lambda *a: subprocess.run(["git", "-C", self.repo, *a], capture_output=True, check=True)
+        self.git("init", "-q"); self.git("config", "user.email", "t@t"); self.git("config", "user.name", "t")
+        os.makedirs(os.path.join(self.repo, "motor")); self.f = os.path.join(self.repo, "motor", "a.py")
+        open(self.f, "w").write("V=1\n"); self.git("add", "-A"); self.git("commit", "-qm", "c1")
+
+    def commit(self, v):
+        open(self.f, "w").write(f"V={v}\n"); self.git("commit", "-qam", f"c{v}")
+        return self.rel.create(self.repo, self.st)
+
+    def test_fresh_release_verifies_and_pycache_is_ignored(self):
+        s, p = self.rel.create(self.repo, self.st)
+        os.makedirs(os.path.join(p, "motor", "__pycache__")); open(os.path.join(p, "motor", "__pycache__", "a.pyc"), "w").write("x")
+        self.assertEqual(self.rel.verify(self.st, s), [])
+
+    def test_modified_missing_extra_and_forged_manifest_are_detected(self):
+        s, p = self.rel.create(self.repo, self.st); a = os.path.join(p, "motor", "a.py")
+        open(a, "w").write("V=999\n"); self.assertTrue(any(x.startswith("alterado:") for x in self.rel.verify(self.st, s)))
+        os.remove(a); self.assertTrue(any(x.startswith("ausente:") for x in self.rel.verify(self.st, s)))
+        open(a, "w").write("V=1\n"); open(os.path.join(p, "evil.py"), "w").write("x")
+        self.assertTrue(any(x.startswith("extra:") for x in self.rel.verify(self.st, s)))
+        os.remove(os.path.join(p, "evil.py"))
+        open(a, "w").write("V=7\n")                                            # adulterar arquivo E reescrever o manifesto da pasta
+        import json
+        m = os.path.join(p, "MANIFEST.json"); d = json.load(open(m)); d["motor/a.py"] = self.rel._sha(a); json.dump(d, open(m, "w"), sort_keys=True)
+        self.assertIn("manifesto_adulterado", self.rel.verify(self.st, s))     # o selo fora da pasta denuncia
+
+    def test_update_keeps_previous_and_rollback_restores_it_marking_bad(self):
+        s1, _ = self.rel.create(self.repo, self.st); s2, _ = self.commit(2)
+        self.assertEqual(self.rel._read(self.st, "PREVIOUS"), s1)
+        self.assertEqual(self.rel.rollback(self.st)[0], s1)
+        self.assertTrue(self.rel.is_bad(self.st, s2)); self.assertEqual(self.rel.current(self.st)[0], s1)
+
+    def test_rollback_without_valid_previous_returns_none(self):
+        self.rel.create(self.repo, self.st); self.assertEqual(self.rel.rollback(self.st), (None, None))
+
+    def _guard(self):
+        tmp = tempfile.mkdtemp(); sc = os.path.join(tmp, "d.py"); open(sc, "w").write(SLEEPER)
+        g = guard.Guard([PY, sc], tmp, state_dir=self.st, db_path=os.path.join(self.st, "m.db"))
+        self.addCleanup(lambda: g.stop_daemon("teste")); return g
+
+    def test_guard_refuses_tampered_release_and_rolls_back(self):
+        s1, _ = self.rel.create(self.repo, self.st); s2, p2 = self.commit(2)
+        open(os.path.join(p2, "motor", "a.py"), "w").write("V=evil\n")
+        g = self._guard(); self.assertEqual(g.run_once(), "iniciado")
+        self.assertEqual(g.release_id, s1); log = open(g.log_path).read()
+        self.assertIn("release_reprovada", log); self.assertIn("rollback", log)
+
+    def test_guard_does_not_run_when_tampered_and_no_rollback(self):
+        s1, p1 = self.rel.create(self.repo, self.st); open(os.path.join(p1, "motor", "a.py"), "w").write("V=evil\n")
+        g = self._guard(); self.assertEqual(g.run_once(), "release_invalida"); self.assertIsNone(g.proc)
+        self.assertIn("rollback_indisponivel", open(g.log_path).read())
+
+    def test_failed_update_reverts_automatically(self):
+        s1, _ = self.rel.create(self.repo, self.st)
+        tmp = tempfile.mkdtemp(); sc = os.path.join(tmp, "d.py")
+        open(sc, "w").write("import os,sys,time\nif 'releases' in os.getcwd() and os.path.basename(os.getcwd())!='%s': sys.exit(3)\nwhile True: time.sleep(1)\n" % s1)
+        g = guard.Guard([PY, sc], tmp, state_dir=self.st, db_path=os.path.join(self.st, "m.db"))
+        self.addCleanup(lambda: g.stop_daemon("teste"))
+        self.assertEqual(g.run_once(), "iniciado"); open(g.heartbeat, "w").write("x")
+        s2, _ = self.commit(2)
+        self.assertEqual(g.run_once(), "atualizado"); g.proc.wait(timeout=10)       # a nova versão morre ao iniciar
+        g.run_once()
+        self.assertEqual(self.rel.current(self.st)[0], s1); self.assertTrue(self.rel.is_bad(self.st, s2))
+        self.assertIn("atualizacao_falhou", open(g.log_path).read())

@@ -3,7 +3,7 @@
 e atualizar o motor passa a ser um ato explícito e rastreável (commit -> release -> guarda reinicia o daemon).
 Só conteúdo COMMITADO (e portanto já varrido contra segredos) entra na release."""
 from __future__ import annotations
-import io, os, subprocess, zipfile
+import hashlib, io, json, os, subprocess, zipfile
 
 
 class ReleaseError(Exception):
@@ -24,6 +24,80 @@ def current(state_dir):
     return (short, path) if short and os.path.isdir(path) else (None, None)
 
 
+def _files(root):
+    for dp, dn, fn in os.walk(root):
+        dn[:] = [d for d in dn if d != "__pycache__"]
+        for f in fn:
+            if f != "MANIFEST.json" and not f.endswith(".pyc"):
+                yield os.path.relpath(os.path.join(dp, f), root).replace(os.sep, "/")
+
+
+def _sha(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for b in iter(lambda: fh.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def build_manifest(root):
+    return {f: _sha(os.path.join(root, f)) for f in sorted(_files(root))}
+
+
+def _seal_path(state_dir, short):
+    return os.path.join(state_dir, "releases", short + ".seal")
+
+
+def verify(state_dir, short):
+    """Violações (lista) da release: arquivo alterado/ausente/extra ou manifesto trocado. Vazia = íntegra.
+    O selo (hash do manifesto) fica FORA da pasta da release, então reescrever só a pasta é detectado."""
+    root = os.path.join(state_dir, "releases", short)
+    try:
+        man = json.load(open(os.path.join(root, "MANIFEST.json"), encoding="utf-8"))
+        seal = open(_seal_path(state_dir, short), encoding="utf-8").read().strip()
+    except (OSError, ValueError):
+        return ["manifesto_ausente"]
+    bad = []
+    if hashlib.sha256(json.dumps(man, sort_keys=True).encode()).hexdigest() != seal:
+        bad.append("manifesto_adulterado")
+    now = set(_files(root))
+    for f, h in man.items():
+        if f not in now:
+            bad.append("ausente:" + f)
+        elif _sha(os.path.join(root, f)) != h:
+            bad.append("alterado:" + f)
+    bad += ["extra:" + f for f in sorted(now - set(man))]
+    return bad
+
+
+def _read(state_dir, name):
+    try:
+        return open(os.path.join(state_dir, "releases", name), encoding="utf-8").read().strip() or None
+    except OSError:
+        return None
+
+
+def _write(state_dir, name, val):
+    os.makedirs(os.path.join(state_dir, "releases"), exist_ok=True)
+    with open(os.path.join(state_dir, "releases", name), "w", encoding="utf-8") as fh:
+        fh.write(val)
+
+
+def is_bad(state_dir, short):
+    return short in (_read(state_dir, "BAD") or "").split(",")
+
+
+def rollback(state_dir, why=""):
+    """Volta CURRENT para a release anterior ÍNTEGRA e marca a atual como ruim. Devolve (short, path) ou (None, None)."""
+    cur = _read(state_dir, "CURRENT"); prev = _read(state_dir, "PREVIOUS")
+    if cur:
+        _write(state_dir, "BAD", ",".join(filter(None, [_read(state_dir, "BAD"), cur])))
+    if not prev or verify(state_dir, prev):
+        return None, None
+    _write(state_dir, "CURRENT", prev); _write(state_dir, "PREVIOUS", "")
+    return current(state_dir)
+
+
 def create(repo, state_dir):
     r = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True)
     if r.returncode != 0:
@@ -42,8 +116,16 @@ def create(repo, state_dir):
                 if not (target + os.sep).startswith(os.path.abspath(tmp) + os.sep) and target != os.path.abspath(tmp):
                     raise ReleaseError(f"caminho inseguro no arquivo: {name}")      # zip-slip
             zf.extractall(tmp)
+        man = build_manifest(tmp)
+        with open(os.path.join(tmp, "MANIFEST.json"), "w", encoding="utf-8") as fh:
+            json.dump(man, fh, sort_keys=True)
         os.replace(tmp, dest)
-    os.makedirs(os.path.dirname(current_path(state_dir)), exist_ok=True)
-    with open(current_path(state_dir), "w", encoding="utf-8") as fh:
-        fh.write(short)
+        _write(state_dir, short + ".seal", hashlib.sha256(json.dumps(man, sort_keys=True).encode()).hexdigest())
+    bad = verify(state_dir, short)
+    if bad:                                           # nunca promove release que não passa na validação
+        raise ReleaseError(f"release {short} reprovada na validacao: {bad[:3]}")
+    old = _read(state_dir, "CURRENT")
+    if old and old != short:
+        _write(state_dir, "PREVIOUS", old)
+    _write(state_dir, "CURRENT", short)
     return short, dest
