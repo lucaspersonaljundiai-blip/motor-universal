@@ -49,6 +49,11 @@ def request_human(db, kind, descr, why, task_id=None):
     ex = db.one("SELECT id FROM approvals WHERE state='pending' AND kind=? AND descr=?", (kind, descr))
     if ex:
         return ex["id"]
+    from . import authz      # autorização já concedida e ainda válida: não pergunta de novo
+    cover = authz.find(db, kind, descr)
+    if cover:
+        authz.consume(db, cover)
+        return db.insert("approvals", kind=kind, descr=descr, state=f"approved:{cover['granted_by']}:autorizacao#{cover['id']}", ts=time.time())
     aid = db.insert("approvals", kind=kind, descr=f"{descr} | justificativa: {why}", state="pending", ts=time.time())
     db.exec("UPDATE approvals SET descr=? WHERE id=?", (descr, aid))   # chave de dedupe = descr limpa
     open_issue(db, "PENDENCIA", f"Aguardando autorização humana ({kind}): {descr}. Justificativa: {why}", "alta", task_id,
@@ -60,6 +65,11 @@ def request_human(db, kind, descr, why, task_id=None):
 def approve(db, approval_id, by="lucas"):
     """Somente ação humana (CLI/painel autenticado) chama isto; o motor nunca aprova pedidos próprios."""
     db.exec("UPDATE approvals SET state=? WHERE id=? AND state='pending'", (f"approved:{by}", approval_id))
+    ap = db.one("SELECT kind,descr FROM approvals WHERE id=?", (approval_id,))
+    if ap and ap["kind"] in ("permissao", "autenticacao", "credencial"):   # aprovação vira autorização lembrada (escopo exato)
+        from . import authz
+        if not authz.find(db, ap["kind"], ap["descr"]):
+            authz.grant(db, ap["kind"], authz.exact(ap["descr"]), by=by, source=f"pedido#{approval_id}")
 
 
 def open_mandatory(db):

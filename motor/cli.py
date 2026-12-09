@@ -19,8 +19,8 @@ def build(args):
 
 def main(argv=None):
     ap = argparse.ArgumentParser("motor")
-    ap.add_argument("cmd", choices=["mission", "run", "status", "audit", "pause", "resume", "adapters", "serve", "doctor", "daemon", "detect", "scan", "hooks", "deps", "guard-xml", "activity", "release"])
-    ap.add_argument("arg", nargs="?")
+    ap.add_argument("cmd", choices=["mission", "run", "status", "audit", "pause", "resume", "adapters", "serve", "doctor", "daemon", "detect", "scan", "hooks", "deps", "guard-xml", "activity", "release", "authz"])
+    ap.add_argument("arg", nargs="?"); ap.add_argument("rest", nargs="?")
     ap.add_argument("--db", default=os.environ.get("MOTOR_DB", os.path.join(ROOT, "state", "motor.db")))
     ap.add_argument("--workdir", default=os.getcwd())
     ap.add_argument("--exit-when-idle", action="store_true")
@@ -100,6 +100,11 @@ def main(argv=None):
     elif a.cmd == "audit":
         m = db.one("SELECT id FROM missions ORDER BY id DESC LIMIT 1")
         rep = eng.coverage_audit(m["id"]); print(json.dumps(rep, ensure_ascii=False, indent=1)); return 0 if rep["complete"] else 2
+    elif a.cmd == "authz":        # authz list | authz revoke <id>  (conceder: pelo painel/aprovação de pedido, por humano)
+        from . import authz
+        if a.arg == "revoke" and a.rest:
+            authz.revoke(db, int(a.rest))
+        print(json.dumps(authz.listing(db), ensure_ascii=False, indent=1, default=str))
     elif a.cmd == "pause":
         db.set_ctl("paused", "1")
     elif a.cmd == "resume":

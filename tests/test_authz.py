@@ -1,0 +1,49 @@
+import time, unittest
+from motor import authz, issues
+from motor.db import Db
+
+
+class AuthzTests(unittest.TestCase):
+    def setUp(self):
+        self.db = Db(":memory:")
+
+    def test_approved_request_is_remembered_and_not_asked_again(self):
+        a1 = issues.request_human(self.db, "permissao", "[T1] executor X pediu permissão: escrever", "why", 1)
+        issues.approve(self.db, a1, by="lucas")
+        a2 = issues.request_human(self.db, "permissao", "[T1] executor X pediu permissão: escrever", "why", 1)
+        self.assertNotEqual(a1, a2)
+        self.assertTrue(self.db.one("SELECT state FROM approvals WHERE id=?", (a2,))["state"].startswith("approved:lucas"))
+        self.assertEqual(self.db.rows("SELECT id FROM approvals WHERE state='pending'"), [])
+
+    def test_different_request_still_asks(self):
+        a1 = issues.request_human(self.db, "permissao", "[T1] a", "why")
+        issues.approve(self.db, a1)
+        a2 = issues.request_human(self.db, "permissao", "[T1] b", "why")
+        self.assertEqual(self.db.one("SELECT state FROM approvals WHERE id=?", (a2,))["state"], "pending")
+
+    def test_expiry_revoke_and_max_uses(self):
+        i = authz.grant(self.db, "permissao", "x*", ttl=-1)
+        self.assertIsNone(authz.find(self.db, "permissao", "xyz"))
+        j = authz.grant(self.db, "permissao", "y*", max_uses=1)
+        authz.consume(self.db, authz.find(self.db, "permissao", "y1"))
+        self.assertIsNone(authz.find(self.db, "permissao", "y1"))
+        k = authz.grant(self.db, "permissao", "z*")
+        authz.revoke(self.db, k)
+        self.assertIsNone(authz.find(self.db, "permissao", "z1"))
+
+    def test_refuses_broad_scope_and_never_kinds(self):
+        with self.assertRaises(ValueError):
+            authz.grant(self.db, "permissao", "*")
+        for k in ("emergencia", "pausa", "release_producao"):
+            with self.assertRaises(ValueError):
+                authz.grant(self.db, k, "algo")
+
+    def test_wildcards_in_description_do_not_widen_scope(self):
+        a = issues.request_human(self.db, "permissao", "[T] pediu *", "w")
+        issues.approve(self.db, a)
+        b = issues.request_human(self.db, "permissao", "[T] pediu rm -rf", "w")
+        self.assertEqual(self.db.one("SELECT state FROM approvals WHERE id=?", (b,))["state"], "pending")
+
+
+if __name__ == "__main__":
+    unittest.main()
