@@ -17,7 +17,7 @@
 - Painel não verificado em navegador real.
 - Fase 12 (Time Sanguino): sem especificação; Lara intocada.
 - Backlog ainda fora do banco de produção (issue 11); carga só por ordem direta.
-- Release de produção atual `a0472f6a4925` não inclui 0.9.x posteriores até ordem direta de publicação.
+- Release de produção `4f846e6da1b8` (publicada por ordem direta em 09/12/2026); mudanças posteriores só com nova ordem.
 
 ## Mecanismo oficial de concessão (0.9.2)
 1. O motor abre o pedido com `request_human(kind, descr, why)` (tipos de desenvolvimento: `dev_programacao`, `dev_testes`, `dev_commit`, `dev_push`, `publicacao_dev`).
