@@ -45,5 +45,26 @@ class AuthzTests(unittest.TestCase):
         self.assertEqual(self.db.one("SELECT state FROM approvals WHERE id=?", (b,))["state"], "pending")
 
 
+class DevVsProduction(unittest.TestCase):
+    def test_dev_approval_gets_7_day_ttl_audit_and_revocation(self):
+        db = Db(":memory:")
+        a = issues.request_human(db, "dev_push", "push motor/work com suite OK", "w")
+        issues.approve(db, a, by="lucas-painel")
+        cov = authz.find(db, "dev_push", "push motor/work com suite OK")
+        self.assertIsNotNone(cov)
+        self.assertAlmostEqual(cov["expires"] - cov["ts"], authz.DEV_TTL, delta=5)
+        self.assertEqual(cov["source"], f"pedido#{a}")
+        self.assertTrue(db.rows("SELECT id FROM events WHERE kind='authorization_granted'"))
+        authz.revoke(db, cov["id"])
+        self.assertIsNone(authz.find(db, "dev_push", "push motor/work com suite OK"))
+
+    def test_production_release_approval_is_never_remembered(self):
+        db = Db(":memory:")
+        a = issues.request_human(db, "release_producao", "release X", "w")
+        issues.approve(db, a)
+        b = issues.request_human(db, "release_producao", "release X", "w")
+        self.assertEqual(db.one("SELECT state FROM approvals WHERE id=?", (b,))["state"], "pending")
+
+
 if __name__ == "__main__":
     unittest.main()

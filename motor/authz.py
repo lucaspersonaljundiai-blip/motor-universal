@@ -14,6 +14,10 @@ Regras:
 from __future__ import annotations
 import fnmatch, json, time
 
+# Desenvolvimento (programar, testar, commitar, push de branch de trabalho): aprovação de pedido vira autorização por 7 dias.
+DEV_KINDS = {"dev_programacao", "dev_testes", "dev_commit", "dev_push", "publicacao_dev"}
+DEV_TTL = 7 * 86400
+# Produção NUNCA é autorização permanente: cada release exige ordem direta e atual de Lucas (ver NEVER).
 NEVER = {"emergencia", "pausa", "release_producao"}      # exigem ordem direta e atual, sem registro permanente
 
 

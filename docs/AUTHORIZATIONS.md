@@ -18,3 +18,10 @@
 - Fase 12 (Time Sanguino): sem especificação; Lara intocada.
 - Backlog ainda fora do banco de produção (issue 11); carga só por ordem direta.
 - Release de produção atual `a0472f6a4925` não inclui 0.9.x posteriores até ordem direta de publicação.
+
+## Mecanismo oficial de concessão (0.9.2)
+1. O motor abre o pedido com `request_human(kind, descr, why)` (tipos de desenvolvimento: `dev_programacao`, `dev_testes`, `dev_commit`, `dev_push`, `publicacao_dev`).
+2. Lucas aprova pelo painel (token de admin) ou pela CLI: a aprovação vira autorização de escopo exato, **validade de 7 dias**, origem `pedido#N`, registrada em `events` (`authorization_granted/used/revoked`).
+3. Revogação: `py -m motor.cli authz revoke <id>`; listagem: `py -m motor.cli authz`.
+4. **Produção separada:** `release_producao`, emergência e pausa nunca viram autorização permanente; cada release exige ordem direta e atual.
+Gravar direto no banco de produção fora desse fluxo é bloqueado pelo sistema e não deve ser contornado.

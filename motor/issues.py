@@ -66,10 +66,11 @@ def approve(db, approval_id, by="lucas"):
     """Somente ação humana (CLI/painel autenticado) chama isto; o motor nunca aprova pedidos próprios."""
     db.exec("UPDATE approvals SET state=? WHERE id=? AND state='pending'", (f"approved:{by}", approval_id))
     ap = db.one("SELECT kind,descr FROM approvals WHERE id=?", (approval_id,))
-    if ap and ap["kind"] in ("permissao", "autenticacao", "credencial"):   # aprovação vira autorização lembrada (escopo exato)
-        from . import authz
+    from . import authz      # aprovação humana vira autorização lembrada (escopo exato, auditada em events)
+    if ap and (ap["kind"] in ("permissao", "autenticacao", "credencial") or ap["kind"] in authz.DEV_KINDS):
         if not authz.find(db, ap["kind"], ap["descr"]):
-            authz.grant(db, ap["kind"], authz.exact(ap["descr"]), by=by, source=f"pedido#{approval_id}")
+            ttl = authz.DEV_TTL if ap["kind"] in authz.DEV_KINDS else None
+            authz.grant(db, ap["kind"], authz.exact(ap["descr"]), by=by, source=f"pedido#{approval_id}", ttl=ttl)
 
 
 def open_mandatory(db):
