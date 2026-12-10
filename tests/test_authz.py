@@ -159,3 +159,16 @@ class EngineGateTests(unittest.TestCase):
         from motor.engine import Engine
         e = Engine.__new__(Engine); e.db, e.cfg = Db(":memory:"), {}
         self.assertTrue(e._authorized("push", {"id": 1}))
+
+
+class DashboardAuthzTests(unittest.TestCase):
+    def test_snapshot_lists_only_valid_authorizations(self):
+        from motor import dashboard
+        db = Db(":memory:")
+        issues.approve(db, authz.request_bundle(db, ["push", "testes"], "r", ["b"]))
+        authz.grant(db, "permissao", "x", ttl=-1)               # expirada
+        k = authz.grant(db, "permissao", "y"); authz.revoke(db, k)  # revogada
+        snap = dashboard.snapshot(db, {})
+        scopes = sorted(a["scope"] for a in snap["autorizacoes_vigentes"])
+        self.assertEqual(scopes, ["r@b", "r@b"])
+        self.assertTrue(all(a["expira_em_dias"] > 6.9 for a in snap["autorizacoes_vigentes"]))

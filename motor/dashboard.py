@@ -32,8 +32,20 @@ def snapshot(db, registry=None, budget=None):
         "consumo": (budget or Budget(db)).totals(),
         "servicos": {n: a.describe() for n, a in (registry or {}).items()},
         "autorizacoes_pendentes": db.rows("SELECT id,kind,descr FROM approvals WHERE state='pending'"),
+        "autorizacoes_vigentes": _vigentes(db),
         "pausado": db.get_ctl("paused") == "1", "emergencia": db.get_ctl("emergency") == "1",
     }
+
+
+def _vigentes(db):
+    """Autorizações persistentes ainda válidas (não revogadas, não expiradas, com usos restantes). Somente leitura."""
+    from . import authz
+    now = time.time()
+    return [{"id": a["id"], "kind": a["kind"], "scope": a["scope"], "origem": a["source"], "usos": a["uses"],
+             "expira_em_dias": round((a["expires"] - now) / 86400, 1) if a["expires"] else None}
+            for a in authz.listing(db)
+            if not a["revoked"] and not (a["expires"] and a["expires"] < now)
+            and not (a["max_uses"] is not None and a["uses"] >= a["max_uses"])]
 
 
 PAGE = """<!doctype html><meta charset=utf-8><title>Motor Universal</title>

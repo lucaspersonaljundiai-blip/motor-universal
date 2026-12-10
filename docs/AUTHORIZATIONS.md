@@ -14,7 +14,7 @@
 - Auditoria independente real (Codex sem cota até 12/12/2026 16:42; DeepSeek sem chave): RELLIST/RELDOC aguardam; nada simulado.
 - PostgreSQL: tradução de SQL testada, execução em servidor real não.
 - Credenciais fora do Windows não são criptografadas; sem isolamento de sistema de arquivos em nível de SO.
-- Painel não verificado em navegador real.
+- Painel não verificado em navegador real (snapshot do painel já lista autorizações vigentes, coberto por teste).
 - Fase 12 (Time Sanguino): sem especificação; Lara intocada.
 - Backlog ainda fora do banco de produção (issue 11); carga só por ordem direta.
 - Release de produção `4f846e6da1b8` (publicada por ordem direta em 09/12/2026); mudanças posteriores só com nova ordem.
