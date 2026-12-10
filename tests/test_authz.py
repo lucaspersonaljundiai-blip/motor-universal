@@ -105,3 +105,57 @@ class BundleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EngineGateTests(unittest.TestCase):
+    """Porta _authorized do motor: consulta o registro antes de commit/push."""
+    REPO = "motor-universal"
+
+    def eng(self, db, repo=REPO, branch="motor/work"):
+        from motor.engine import Engine
+        e = Engine.__new__(Engine)
+        e.db, e.cfg = db, {"authz_repo": repo, "branch": branch}
+        return e
+
+    def pend(self, db):
+        return db.rows("SELECT id FROM approvals WHERE state='pending' AND kind='dev_bundle'")
+
+    def test_blocked_until_approved_then_reused_without_new_requests(self):
+        db = Db(":memory:"); e = self.eng(db); t = {"id": 1}
+        self.assertFalse(e._authorized("push", t))
+        self.assertFalse(e._authorized("commit", t))
+        pend = self.pend(db)
+        self.assertEqual(len(pend), 1)                       # um único pedido, deduplicado
+        issues.approve(db, pend[0]["id"], by="lucas-painel")
+        for _ in range(3):
+            self.assertTrue(e._authorized("push", t)); self.assertTrue(e._authorized("commit", t))
+        self.assertEqual(self.pend(db), [])                  # nenhum pedido novo
+
+    def test_out_of_scope_branch_blocked(self):
+        db = Db(":memory:"); issues.approve(db, authz.request_bundle(db, sorted(authz.DEV_OPS), self.REPO, ["motor/work"]))
+        self.assertFalse(self.eng(db, branch="main")._authorized("push", {"id": 1}))
+
+    def test_revocation_is_immediate_and_expiry_after_seven_days(self):
+        db = Db(":memory:"); issues.approve(db, authz.request_bundle(db, sorted(authz.DEV_OPS), self.REPO, ["motor/work"]))
+        e = self.eng(db); self.assertTrue(e._authorized("push", {"id": 1}))
+        authz.revoke(db, authz.find(db, "dev:push", f"{self.REPO}@motor/work")["id"])
+        self.assertFalse(e._authorized("push", {"id": 1}))
+        self.assertIsNone(authz.find(db, "dev:commit", f"{self.REPO}@motor/work", now=time.time() + 8 * 86400))
+
+    def test_production_not_covered_by_dev_bundle(self):
+        db = Db(":memory:"); issues.approve(db, authz.request_bundle(db, sorted(authz.DEV_OPS), self.REPO, ["motor/work"]))
+        self.assertIsNone(authz.permits(db, "release_producao", self.REPO, "motor/work"))
+        self.assertIsNone(authz.find(db, "release_producao", f"{self.REPO}@motor/work"))
+
+    def test_persists_across_restart(self):
+        import os, tempfile
+        d = tempfile.mkdtemp(); path = os.path.join(d, "m.db")
+        db = Db(path); issues.approve(db, authz.request_bundle(db, sorted(authz.DEV_OPS), self.REPO, ["motor/work"])); db.close()
+        db2 = Db(path)
+        self.assertTrue(self.eng(db2)._authorized("push", {"id": 1}))
+        db2.close()
+
+    def test_gate_off_when_not_configured(self):
+        from motor.engine import Engine
+        e = Engine.__new__(Engine); e.db, e.cfg = Db(":memory:"), {}
+        self.assertTrue(e._authorized("push", {"id": 1}))

@@ -6,7 +6,7 @@ Estados de tarefa: ready -> running -> (ready | blocked | awaiting_audit | await
 from __future__ import annotations
 import hashlib, json, os, re, socket, time, uuid
 
-from . import adapters, issues, planner, sandbox, security, states, vcs, watchdog
+from . import adapters, authz, issues, planner, sandbox, security, states, vcs, watchdog
 from .adapters import run_monitored
 from .resources import Budget
 
@@ -412,9 +412,24 @@ class Engine:
             self._invalidate_dependents(d, why)
 
     # ---------- commit / publicação / conclusão ----------
+    def _authorized(self, op, task):
+        """Porta de autorização de desenvolvimento. Ativa quando cfg['authz_repo'] está definido: consulta o registro
+        (operação+repo+branch); sem cobertura abre UM pedido consolidado (deduplicado) e NÃO falha nem para outras tarefas."""
+        repo = self.cfg.get("authz_repo")
+        if not repo:
+            return True
+        br = self.cfg.get("branch") or "motor/work"
+        if authz.permits(self.db, op, repo, br):
+            return True
+        authz.request_bundle(self.db, sorted(authz.DEV_OPS), repo, [br])
+        self.db.event("authz_missing", task["id"], op=op, repo=repo, branch=br)
+        return False
+
     def _finalize(self, task):
         sha = ""
         if self.cfg["use_vcs"]:
+            if not (self._authorized("commit", task) and self._authorized("push", task)):
+                return "publicacao-pendente"        # aguarda aprovação humana do pacote; tarefas independentes seguem
             try:
                 vcs.ensure_work_branch(self.workdir, self.cfg["branch"])
                 own = json.loads(self.db.get_ctl(f"files:{task['id']}") or "[]")
