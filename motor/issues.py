@@ -62,12 +62,18 @@ def request_human(db, kind, descr, why, task_id=None):
     return aid
 
 
+def _MARK_OK(descr):
+    return " | escopo=" in descr
+
+
 def approve(db, approval_id, by="lucas"):
     """Somente ação humana (CLI/painel autenticado) chama isto; o motor nunca aprova pedidos próprios."""
     db.exec("UPDATE approvals SET state=? WHERE id=? AND state='pending'", (f"approved:{by}", approval_id))
     ap = db.one("SELECT kind,descr FROM approvals WHERE id=?", (approval_id,))
     from . import authz      # aprovação humana vira autorização lembrada (escopo exato, auditada em events)
-    if ap and (ap["kind"] in ("permissao", "autenticacao", "credencial") or ap["kind"] in authz.DEV_KINDS):
+    if ap and ap["kind"] == authz.BUNDLE_KIND and _MARK_OK(ap["descr"]):
+        authz.grant_from_approval(db, ap["descr"], by, f"pedido#{approval_id}")
+    elif ap and (ap["kind"] in ("permissao", "autenticacao", "credencial") or ap["kind"] in authz.DEV_KINDS):
         if not authz.find(db, ap["kind"], ap["descr"]):
             ttl = authz.DEV_TTL if ap["kind"] in authz.DEV_KINDS else None
             authz.grant(db, ap["kind"], authz.exact(ap["descr"]), by=by, source=f"pedido#{approval_id}", ttl=ttl)

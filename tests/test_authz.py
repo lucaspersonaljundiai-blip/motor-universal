@@ -66,5 +66,42 @@ class DevVsProduction(unittest.TestCase):
         self.assertEqual(db.one("SELECT state FROM approvals WHERE id=?", (b,))["state"], "pending")
 
 
+class BundleTests(unittest.TestCase):
+    REPO = "motor-universal"
+
+    def setUp(self):
+        self.db = Db(":memory:")
+        self.aid = authz.request_bundle(self.db, ["programacao", "testes", "commit", "push"], self.REPO, ["motor/work"])
+
+    def test_nothing_before_human_approval(self):
+        self.assertIsNone(authz.permits(self.db, "push", self.REPO, "motor/work"))
+
+    def test_equivalent_operations_covered_after_approval_regardless_of_text(self):
+        issues.approve(self.db, self.aid, by="lucas-painel")
+        for op in ("programacao", "testes", "commit", "push"):
+            self.assertIsNotNone(authz.permits(self.db, op, self.REPO, "motor/work"))
+        self.assertTrue(self.db.rows("SELECT id FROM events WHERE kind='authorization_used'"))
+
+    def test_other_branch_repo_or_op_not_covered(self):
+        issues.approve(self.db, self.aid)
+        self.assertIsNone(authz.permits(self.db, "push", self.REPO, "main"))
+        self.assertIsNone(authz.permits(self.db, "push", "outro-repo", "motor/work"))
+        self.assertIsNone(authz.permits(self.db, "correcao", self.REPO, "motor/work"))
+        self.assertIsNone(authz.permits(self.db, "release_producao", self.REPO, "motor/work"))
+
+    def test_bundle_refuses_production_and_expires(self):
+        with self.assertRaises(ValueError):
+            authz.request_bundle(self.db, ["push", "release_producao"], self.REPO, ["motor/work"])
+        issues.approve(self.db, self.aid)
+        later = time.time() + 8 * 86400
+        self.assertIsNone(authz.find(self.db, "dev:push", f"{self.REPO}@motor/work", now=later))
+
+    def test_revoke_bundle_entry(self):
+        issues.approve(self.db, self.aid)
+        a = authz.permits(self.db, "push", self.REPO, "motor/work")
+        authz.revoke(self.db, a["id"])
+        self.assertIsNone(authz.permits(self.db, "push", self.REPO, "motor/work"))
+
+
 if __name__ == "__main__":
     unittest.main()

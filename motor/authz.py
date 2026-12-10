@@ -71,3 +71,44 @@ def consume(db, a):
 def listing(db):
     init(db)
     return db.rows("SELECT id,kind,scope,granted_by,source,expires,max_uses,uses,revoked FROM authorizations ORDER BY id")
+
+
+# --- autorização estruturada de desenvolvimento: vale por tipo de operação + repositório + branch (não por texto) ---
+DEV_OPS = {"programacao", "correcao", "testes", "commit", "push", "recuperacao_processos", "continuidade"}
+BUNDLE_KIND = "dev_bundle"
+_MARK = " | escopo="
+
+
+def request_bundle(db, ops, repo, branches, ttl_days=7, why=""):
+    """Abre UM pedido consolidado para aprovação humana. Operações fora de DEV_OPS (ex.: release de produção) são recusadas."""
+    from . import issues
+    bad = [o for o in ops if o not in DEV_OPS]
+    if bad:
+        raise ValueError(f"operações não permitidas num pacote de desenvolvimento: {bad}")
+    scope = {"ops": sorted(ops), "repo": repo, "branches": sorted(branches), "ttl_days": ttl_days}
+    descr = (f"Autorizações de desenvolvimento por {ttl_days} dias: {', '.join(scope['ops'])} em {repo} nas branches "
+             f"{', '.join(scope['branches'])}; exclui produção, emergência e pausa" + _MARK + json.dumps(scope, sort_keys=True))
+    return issues.request_human(db, BUNDLE_KIND, descr, why or "reduzir pedidos repetidos; escopo e validade limitados, revogável")
+
+
+def grant_from_approval(db, descr, by, source):
+    """Chamado só na aprovação humana do pedido: registra uma autorização por operação."""
+    scope = json.loads(descr.split(_MARK, 1)[1])
+    if set(scope["ops"]) - DEV_OPS or not (0 < scope["ttl_days"] <= 30):
+        raise ValueError("pacote inválido: operação fora do escopo de desenvolvimento ou validade excessiva")
+    ids = []
+    for op in scope["ops"]:
+        for br in scope["branches"]:
+            ids.append(grant(db, f"dev:{op}", exact(f"{scope['repo']}@{br}"), by=by, source=source,
+                             ttl=scope["ttl_days"] * 86400, conditions={"bundle": True}))
+    return ids
+
+
+def permits(db, op, repo, branch):
+    """Operação equivalente dentro do escopo aprovado? Produção nunca."""
+    if op not in DEV_OPS:
+        return None
+    a = find(db, f"dev:{op}", f"{repo}@{branch}")
+    if a:
+        consume(db, a)
+    return a
