@@ -19,9 +19,41 @@ def build(args):
     work = os.path.realpath(args.workdir)
     # em produção o código roda de uma release (ROOT é a cópia): o repositório do motor é o dono do banco em <repo>/state/
     owns_db = os.path.realpath(args.db) == os.path.join(work, "state", "motor.db")
-    if "authz_repo" not in cfg and (work == os.path.realpath(ROOT) or owns_db):
+    if "authz_repo" not in cfg and (work == os.path.realpath(ROOT) or owns_db or _may_have_remote(work)):
         cfg["authz_repo"] = os.path.basename(work)     # commit/push passam pelo registro de autorizações
     return db, reg, Engine(db, reg, args.workdir, ROOT, cfg)
+
+
+def _may_have_remote(work):
+    """True se o projeto tem remoto git OU se não dá para afirmar com segurança que não tem (falha fechada).
+    Só é False quando o diretório comprovadamente não é repositório git, ou quando o git responde sem erro
+    que não há remoto configurado. Erro, timeout ou git ausente num repositório => porta ativa."""
+    import subprocess
+    if not any(os.environ.get(v) for v in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")):
+        d, in_repo = work, False
+        while True:
+            try:                                        # os.path.lexists engoliria OSError e falharia aberta
+                os.lstat(os.path.join(d, ".git"))
+                in_repo = True
+                break
+            except (FileNotFoundError, NotADirectoryError):
+                pass                                    # comprovadamente ausente neste nível
+            except Exception:
+                return True                             # acesso negado/erro de E/S: indeterminado => porta ativa
+            parent = os.path.dirname(d)
+            if parent == d:
+                break
+            d = parent
+        if not in_repo:
+            return False                                # ambiente isolado sem git: nada a publicar
+    try:
+        r = subprocess.run(["git", "-C", work, "remote"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=30)
+    except Exception:                                   # git ausente, timeout, erro de SO: indeterminado
+        return True
+    if r.returncode != 0:
+        return True                                     # repositório presente mas git falhou: indeterminado
+    return bool(r.stdout.strip())
 
 
 def main(argv=None):
