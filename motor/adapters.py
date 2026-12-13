@@ -1,7 +1,7 @@
 """Adaptadores de IA. Cada um declara capacidades, ferramentas, permissões e limitações.
 Nenhum provedor é obrigatório: o motor funciona com os que estiverem disponíveis."""
 from __future__ import annotations
-import json, os, shutil, subprocess, sys, threading, time, urllib.request, urllib.error
+import json, os, shutil, subprocess, sys, threading, time, urllib.request, urllib.error, glob, re
 from dataclasses import dataclass, field
 
 from . import credentials, sandbox, security
@@ -100,6 +100,21 @@ def run_monitored(argv, cwd, env, stdin_text=None, timeout=600, on_activity=None
     return Result(proc.returncode == 0 and not killed, out, seconds=time.time() - t0, killed=killed, returncode=proc.returncode, stdout="".join(final))
 
 
+_VERSIONED = re.compile(r"^(\d+(\.\d+)+|[0-9a-f]{8,})$")   # pasta de versão/hash que o app troca ao atualizar
+
+
+def refreshed_path(exe):
+    """Se o executável configurado sumiu porque o app se atualizou, devolve o mais novo no MESMO lugar: só as pastas de
+    versão/hash podem mudar (mesmo programa, mesma instalação). Argumentos e permissões não mudam. None se não achar."""
+    parts = os.path.normpath(exe).split(os.sep)
+    if os.path.isfile(exe) or not any(_VERSIONED.match(p) for p in parts):
+        return None
+    pattern = os.sep.join("*" if _VERSIONED.match(p) else glob.escape(p) for p in parts)
+    hits = [h for h in glob.glob(pattern)
+            if all(_VERSIONED.match(n) for o, n in zip(parts, os.path.normpath(h).split(os.sep)) if o != n)]
+    return max(hits, key=os.path.getmtime) if hits else None
+
+
 class Adapter:
     name = "base"
     capabilities: dict = {}
@@ -107,7 +122,10 @@ class Adapter:
     def available(self) -> bool: raise NotImplementedError
     def can(self, cap: str) -> bool: return bool(self.capabilities.get(cap))
     def describe(self):
-        return {"name": self.name, "available": self.available(), **self.capabilities}
+        d = {"name": self.name, "available": self.available(), **self.capabilities}
+        if getattr(self, "notice", ""):
+            d["aviso"] = self.notice
+        return d
     def run(self, prompt, cwd, env=None, timeout=900, on_activity=None, should_stop=None, on_start=None, mode="exec") -> Result:
         raise NotImplementedError
 
@@ -119,7 +137,18 @@ class CommandAdapter(Adapter):
         self.audit_argv = list(audit_argv) if audit_argv else None      # modo somente leitura para auditoria
 
     def available(self):
-        return shutil.which(self.argv[0]) is not None
+        if shutil.which(self.argv[0]) is not None:
+            return True
+        new = refreshed_path(self.argv[0])
+        if not new:
+            return False
+        old = self.argv[0]
+        self.argv[0] = new
+        if self.audit_argv and self.audit_argv[0] == old:
+            self.audit_argv[0] = new
+        self.notice = f"O programa do {self.name} se atualizou; o motor encontrou o novo local sozinho."
+        print(self.notice, file=sys.stderr, flush=True)
+        return shutil.which(new) is not None
 
     def run(self, prompt, cwd, env=None, timeout=900, on_activity=None, should_stop=None, on_start=None, mode="exec"):
         base = self.audit_argv if (mode == "audit" and self.audit_argv) else self.argv
