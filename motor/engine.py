@@ -522,6 +522,12 @@ class Engine:
 
     def _finalize(self, task):
         sha = ""
+        # pausa/emergência acionada durante teste/auditoria: nada é publicado; o trabalho aprovado fica em
+        # 'awaiting_push' e é publicado quando Lucas liberar, sem refazer testes nem auditoria
+        h = self.halted()
+        if h:
+            self.db.event("publish_halted", task["id"], motivo=h, etapa="commit")
+            return h
         if self.cfg["use_vcs"]:
             if not (self._authorized("commit", task) and self._authorized("push", task)):
                 return "publicacao-pendente"        # aguarda aprovação humana do pacote; tarefas independentes seguem
@@ -533,6 +539,10 @@ class Engine:
             except vcs.VcsError as e:
                 issues.open_issue(self.db, "PENDENCIA", f"Commit falhou em {task['key']}: {e}", "alta", task["id"], fingerprint=f"commit-{task['id']}")
                 return "commit-falhou"
+            h = self.halted()
+            if h:                                   # commit local feito; push só após liberação (re-commit é idempotente)
+                self.db.event("publish_halted", task["id"], motivo=h, etapa="push", sha=sha)
+                return h
             ok, detail = vcs.push_and_confirm(self.workdir, self.cfg["remote"])
             self._evidence(task["id"], "commit", f"sha={sha} publicação={ok} {detail}")
             if not ok and self.cfg["require_push"]:
