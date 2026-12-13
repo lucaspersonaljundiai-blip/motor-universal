@@ -628,8 +628,15 @@ class Engine:
             for t in ts:
                 aud = self.db.one("SELECT verdict FROM audits WHERE task_id=? ORDER BY id DESC LIMIT 1", (t["id"],))
                 ev = self.db.one("SELECT COUNT(*) n FROM evidence WHERE task_id=?", (t["id"],))["n"]
-                det.append({"task": t["key"], "state": t["state"], "audit": aud and aud["verdict"], "evidence": ev})
-            good = bool(ts) and all(d["state"] == "done" and d["audit"] == "aprovado" and d["evidence"] > 0 for d in det)
+                tests = self.db.one("SELECT COUNT(*) n FROM evidence WHERE task_id=? AND kind='testes'", (t["id"],))["n"]
+                # publicação: a evidência de commit MAIS RECENTE precisa confirmar publicação (falha fechada)
+                com = self.db.one("SELECT content FROM evidence WHERE task_id=? AND kind='commit' ORDER BY id DESC LIMIT 1", (t["id"],))
+                published = bool(com) and re.match(r"sha=\S* publica(?:ção|cao)=True(?:\s|$)", com["content"] or "") is not None
+                det.append({"task": t["key"], "state": t["state"], "audit": aud and aud["verdict"], "evidence": ev,
+                            "tests": tests, "published": published})
+            vcs_on = bool(self.cfg["use_vcs"])
+            good = bool(ts) and all(d["state"] == "done" and d["audit"] == "aprovado" and d["evidence"] > 0
+                                    and d["tests"] > 0 and (d["published"] or not vcs_on) for d in det)
             if r["mandatory"] and not good:
                 ok = False
             rows.append({"req": r["key"], "text": r["text"], "mandatory": bool(r["mandatory"]), "covered": good, "tasks": det})
