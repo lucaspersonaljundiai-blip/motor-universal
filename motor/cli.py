@@ -16,8 +16,11 @@ def build(args):
     reg = adapters.load_registry(os.environ.get("MOTOR_ADAPTERS") or os.path.join(ROOT, "config", "adapters.json"))
     cfg = {"instructions": [os.path.join(ROOT, f) for f in ("AGENTS.md", "MISSION.md")], "heartbeat": os.environ.get("MOTOR_HEARTBEAT") or os.path.join(ROOT, "state", "heartbeat"),
            **json.loads(os.environ.get("MOTOR_CFG", "{}"))}
-    if "authz_repo" not in cfg and os.path.realpath(args.workdir) == os.path.realpath(ROOT):
-        cfg["authz_repo"] = os.path.basename(ROOT)       # produção do próprio motor: commit/push passam pelo registro de autorizações
+    work = os.path.realpath(args.workdir)
+    # em produção o código roda de uma release (ROOT é a cópia): o repositório do motor é o dono do banco em <repo>/state/
+    owns_db = os.path.realpath(args.db) == os.path.join(work, "state", "motor.db")
+    if "authz_repo" not in cfg and (work == os.path.realpath(ROOT) or owns_db):
+        cfg["authz_repo"] = os.path.basename(work)     # commit/push passam pelo registro de autorizações
     return db, reg, Engine(db, reg, args.workdir, ROOT, cfg)
 
 

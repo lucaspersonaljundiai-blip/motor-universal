@@ -8,6 +8,9 @@ Antes de carregar:
    auditoria, da contagem de reprovações e do destravamento.
 2. Escrever, em `tests/`, o teste de aceitação de cada item (o executor não cria nem altera testes).
 
+A missão a carregar é `acceptance/missao_releases.json` (3 tarefas com teste de aceitação). Este arquivo é só a
+lista de referência: não carregar como missão.
+
 ## Itens que o motor pode executar
 - ~~Rodar a suíte completa em PostgreSQL~~ — FEITO (13/12, 223 testes OK em PostgreSQL 17, relato da sessão par).
 - ~~Ler o custo real informado pelos provedores~~ — FEITO para o Claude Code (13/12). O Codex não informa valor em

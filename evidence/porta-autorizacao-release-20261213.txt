@@ -1,0 +1,5 @@
+# Porta de autorização inativa em release (13/12)
+cli.build comparava --workdir com a pasta do código; na release o código fica em state/releases/<sha>, logo authz_repo não era definido.
+tests/test_authz_release.py falhou antes da correção e passou depois. Suíte: Ran 225 tests in 252.195s OK OK claude-code OK codex
+Release 5225530ae362 publicada antes (sim do Lucas no chat); verify sem violações; guarda reiniciou o daemon às 13:48:04.
+Missão acceptance/missao_releases.json NÃO carregada: aguarda a release desta correção.

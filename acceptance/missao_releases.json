@@ -1,0 +1,56 @@
+{
+ "title": "Backlog do motor: releases seguras (13/12)",
+ "tasks": [
+  {
+   "key": "RELCTL",
+   "title": "Arquivos de controle de release corrompidos falham fechados",
+   "prompt": "Em motor/release.py e motor/guard.py: arquivos CURRENT, PREVIOUS ou BAD em <state>/releases com bytes invalidos (nao UTF-8) nao podem gerar excecao. Se o arquivo CURRENT existe mas nao aponta para uma release integra (corrompido ou pasta inexistente), ou se BAD existe e nao pode ser lido, a guarda NAO pode rodar o daemon da arvore de trabalho: volta para a PREVIOUS integra ou retorna 'release_invalida'. Sem nenhum arquivo CURRENT, o comportamento atual (modo arvore) continua. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_release_control && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "motor/release.py",
+    "motor/guard.py"
+   ],
+   "prio": 1,
+   "deps": [],
+   "reqs": [
+    "RELCTL"
+   ]
+  },
+  {
+   "key": "RELLIST",
+   "title": "release.list_releases e comando 'release list'",
+   "prompt": "Em motor/release.py acrescente list_releases(state_dir): lista (ordenada por sha) das releases em <state_dir>/releases (somente PASTAS), cada uma um dict com exatamente as chaves sha (12 caracteres), current, previous, bad e ok (verify vazio). Sem releases devolve []. Em motor/cli.py, 'release list' imprime essa lista em JSON. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_release_list && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "motor/release.py",
+    "motor/cli.py"
+   ],
+   "prio": 2,
+   "deps": [
+    "RELCTL"
+   ],
+   "reqs": [
+    "RELLIST"
+   ]
+  },
+  {
+   "key": "RELDOC",
+   "title": "Documentar o ciclo de releases",
+   "prompt": "Crie docs/RELEASES.md em portugues: 'py -m motor.cli release' cria e promove (guarda a anterior como PREVIOUS), 'release list' lista, 'release verify' valida o manifesto selado, 'release rollback' volta para a anterior marcando a atual como ruim; e quando a guarda faz rollback sozinha. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_release_doc && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "docs/RELEASES.md"
+   ],
+   "prio": 3,
+   "deps": [
+    "RELLIST"
+   ],
+   "reqs": [
+    "RELDOC"
+   ]
+  }
+ ]
+}
