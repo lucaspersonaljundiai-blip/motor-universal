@@ -373,8 +373,12 @@ class Engine:
         cmd = spec.get("test_cmd")
         if not cmd:
             return "sem test_cmd definido", False       # sem teste executável, sem aprovação
-        r = run_monitored(cmd, self.workdir, security.clean_env(), None, spec.get("test_timeout", 600),
-                          mon.on_activity, None, shell=True)
+        copy = sandbox.disposable_copy(self.workdir)     # testes rodam código do executor: nunca no projeto real
+        try:
+            r = run_monitored(cmd, copy.path, security.clean_env(), None, spec.get("test_timeout", 600),
+                              mon.on_activity, None, shell=True)
+        finally:
+            copy.cleanup()
         return security.redact(r.output), r.ok
 
     def _alive(self, task_id=None):

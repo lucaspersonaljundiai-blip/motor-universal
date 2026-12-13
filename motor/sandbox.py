@@ -118,11 +118,11 @@ def _match(rel, globs):
 
 
 class Sandbox:
-    def __init__(self, source):
+    def __init__(self, source, track=True):
         self.source = os.path.abspath(source)
         self.path = tempfile.mkdtemp(prefix="motor-sbx-")
         self._copy()
-        self.start = security.file_hashes(self.path)
+        self.start = security.file_hashes(self.path) if track else {}
 
     def _copy(self):
         for dirpath, dirs, files in os.walk(self.source):
@@ -168,6 +168,13 @@ class Sandbox:
 
     def cleanup(self):
         shutil.rmtree(self.path, ignore_errors=True)
+
+
+def disposable_copy(source):
+    """Cópia descartável (sem .git, state, segredos, links) para rodar testes: o código escrito pelo executor
+    é executado pelos testes e não pode gravar no projeto real. Nada volta ao projeto (não há sync_back).
+    LIMITE CONHECIDO: caminhos absolutos ainda alcançam o projeto real (exige conta separada)."""
+    return Sandbox(source, track=False)
 
 
 def unsafe_name(rel):
