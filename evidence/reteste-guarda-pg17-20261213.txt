@@ -1,0 +1,4 @@
+# Reteste da guarda em PostgreSQL 17 real (commit a5fece5) - relato da sessão par; NÃO reproduzido nesta sessão
+Cópia limpa (git archive). SQLite: 218 testes OK.
+PostgreSQL 17 com MOTOR_DSN real, um schema por banco, processos filhos também em PG:
+test_guard + test_autonomy + test_authz = 45 testes OK, inclusive os 2 que falhavam antes.
