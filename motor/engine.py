@@ -609,6 +609,9 @@ class Engine:
             if r["mandatory"] and not good:
                 ok = False
             rows.append({"req": r["key"], "text": r["text"], "mandatory": bool(r["mandatory"]), "covered": good, "tasks": det})
+        n_tasks = self.db.one("SELECT COUNT(*) n FROM tasks WHERE mission_id=?", (mid,))["n"]
+        if not rows or not n_tasks:
+            ok = False   # missão sem requisitos ou sem tarefas é problema de plano, nunca completa
         open_issues = issues.open_mandatory(self.db)
         if open_issues:
             ok = False

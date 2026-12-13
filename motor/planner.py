@@ -37,6 +37,10 @@ def validate(reqs, tasks):
     """Detecta dependência inexistente, ciclo e requisito obrigatório sem tarefa (LACUNA do plano)."""
     keys = {t["key"] for t in tasks}
     problems = []
+    if not tasks:
+        problems.append("missão sem tarefas (lacuna do plano)")
+    if not reqs:
+        problems.append("missão sem requisitos (lacuna do plano)")
     for t in tasks:
         for d in t.get("deps", []):
             if d not in keys:
