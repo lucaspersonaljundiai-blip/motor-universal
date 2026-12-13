@@ -54,12 +54,19 @@ button{padding:8px 14px;margin:4px}.e{background:#c00;color:#fff}</style>
 <h1>Motor Universal</h1><div id=c>
 <button data-a="pause">Pausar</button><button data-a="resume">Retomar</button>
 <button class=e data-a="emergency">EMERGÊNCIA</button></div>
-<h3>Autorizações pendentes</h3><div id=ap></div><pre id=s>carregando…</pre>
-<script>const T=new URLSearchParams(location.search).get('token')||'';history.replaceState(null,'',location.pathname);let A='';const H=()=>({'X-Motor-Token':T}),HA=()=>{if(!A)A=prompt('Token de admin:')||'';return {'X-Motor-Admin':A}};
-async function l(){const r=await fetch('/api/status',{headers:H()});const d=await r.json();document.getElementById('s').textContent=JSON.stringify(d,null,1);
+<div id=m role=alert></div><h3>Autorizações pendentes</h3><div id=ap></div><pre id=s>carregando…</pre>
+<script>const T=new URLSearchParams(location.search).get('token')||'';history.replaceState(null,'',location.pathname);let A='',seen='',timer=0;
+const say=t=>{document.getElementById('m').textContent=t};
+const why=s=>s===429?'Muitas tentativas erradas: acesso bloqueado temporariamente. Aguarde um minuto e tente de novo.':s===401?'Token recusado ou sessão expirada.':s===403?'Acesso recusado (Host/Origin).':'Erro '+s+'.';
+async function post(path){if(!A)A=prompt('Token de admin:')||'';if(!A){say('Ação cancelada: sem token de admin.');return}
+const r=await fetch(path,{method:'POST',headers:{'X-Motor-Admin':A}});if(r.ok){say('Ação registrada.')}else{if(r.status===401)A='';say(why(r.status)+(r.status===401?' Token de admin errado: clique de novo para informar.':''))}seen='';l()}
+async function l(){const r=await fetch('/api/status',{headers:{'X-Motor-Token':T}});
+if(!r.ok){say(why(r.status)+(r.status===401?' Abra o painel pelo endereço completo impresso no terminal (com ?token=).':''));if(r.status===401)clearInterval(timer);return}
+const d=await r.json();document.getElementById('s').textContent=JSON.stringify(d,null,1);
+const now=JSON.stringify(d.autorizacoes_pendentes);if(now===seen)return;seen=now;
 const box=document.getElementById('ap');box.textContent='';for(const x of d.autorizacoes_pendentes){const p=document.createElement('div');p.textContent='#'+x.id+' ['+x.kind+'] '+x.descr+' ';
-for(const [lab,act] of [['Aprovar','approve'],['Rejeitar','reject']]){const b=document.createElement('button');b.textContent=lab;b.onclick=async()=>{await fetch('/api/'+act+'?id='+x.id,{method:'POST',headers:HA()});l()};p.appendChild(b)}box.appendChild(p)}}
-async function a(x){await fetch('/api/'+x,{method:'POST',headers:HA()});l()}document.querySelectorAll('button[data-a]').forEach(b=>b.addEventListener('click',()=>a(b.dataset.a)));l();setInterval(l,5000)</script>"""
+for(const [lab,act] of [['Aprovar','approve'],['Rejeitar','reject']]){const b=document.createElement('button');b.textContent=lab;b.addEventListener('click',()=>post('/api/'+act+'?id='+x.id));p.appendChild(b)}box.appendChild(p)}}
+document.querySelectorAll('button[data-a]').forEach(b=>b.addEventListener('click',()=>post('/api/'+b.dataset.a)));timer=setInterval(l,5000);l()</script>"""
 
 
 def make_server(db, registry=None, port=8765, token=None, policy_path=None, admin_token=None, ttl=8 * 3600,
@@ -124,8 +131,16 @@ def make_server(db, registry=None, port=8765, token=None, policy_path=None, admi
 
         def do_GET(self):
             p = urlparse(self.path).path
+            if p == "/favicon.ico" and self._host_ok():
+                return self._send(204, "")       # navegador pede sozinho e sem token: não é tentativa de acesso
             bad = self._auth(admin=False, allow_query=(p == "/"))
             if bad:
+                if p == "/":
+                    msg = ("Muitas tentativas erradas: aguarde um minuto." if bad[0] == 429 else
+                           "Acesso negado. Abra o painel pelo endereço completo impresso no terminal (com ?token=). "
+                           "Ao recarregar a página o token sai da barra de endereço: cole o endereço completo de novo.")
+                    return self._send(bad[0], "<!doctype html><meta charset=utf-8><title>Motor Universal</title><p>" + msg,
+                                      "text/html", {"Content-Security-Policy": "default-src 'none'"})
                 return self._send(*bad)
             if p == "/":
                 nonce = secrets.token_urlsafe(12)
