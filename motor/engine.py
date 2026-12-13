@@ -537,6 +537,15 @@ class Engine:
         tested, now = json.loads(raw), self._task_hashes(task["id"])
         return sorted(k for k in set(tested) | set(now) if tested.get(k) != now.get(k))
 
+    def _reject_changed(self, task, changed):
+        issues.open_issue(self.db, "ERRO", f"Conteúdo de {task['key']} mudou após aprovação: {changed}"[:500], "alta",
+                          task["id"], fingerprint=f"changed-{task['id']}",
+                          criteria="Conteúdo publicado idêntico ao testado e auditado.")
+        self.db.set_ctl(f"tested:{task['id']}", "")
+        self.db.cas("UPDATE tasks SET state='ready' WHERE id=? AND state<>'done'", (task["id"],))
+        self.db.event("publish_content_changed", task["id"], arquivos=changed)
+        return "conteudo-alterado"
+
     def _finalize(self, task):
         sha = ""
         # ordem: nada é commitado/publicado/concluído antes de TODAS as dependências estarem 'done', por qualquer caminho
@@ -556,28 +565,39 @@ class Engine:
         if self.cfg["use_vcs"]:
             if not (self._authorized("commit", task) and self._authorized("push", task)):
                 return "publicacao-pendente"        # aguarda aprovação humana do pacote; tarefas independentes seguem
-            changed = self._content_changed(task) if self.cfg.get("sandbox_copy", True) else []
+            sandboxed = self.cfg.get("sandbox_copy", True)
+            changed = self._content_changed(task) if sandboxed else []
             if changed:                             # só se publica o que foi testado e auditado: refaz testes + auditoria
-                issues.open_issue(self.db, "ERRO", f"Conteúdo de {task['key']} mudou após aprovação: {changed}"[:500], "alta",
-                                  task["id"], fingerprint=f"changed-{task['id']}",
-                                  criteria="Conteúdo publicado idêntico ao testado e auditado.")
-                self.db.set_ctl(f"tested:{task['id']}", "")
-                self.db.cas("UPDATE tasks SET state='ready' WHERE id=? AND state<>'done'", (task["id"],))
-                self.db.event("publish_content_changed", task["id"], arquivos=changed)
-                return "conteudo-alterado"
+                return self._reject_changed(task, changed)
+            msg = f"[motor] {task['key']}: {task['title']}\n\nTestes e auditoria independente aprovados."
+            wb = self.cfg["branch"]                 # branch de destino fixada UMA vez: commit e push usam a mesma
             try:
-                vcs.ensure_work_branch(self.workdir, self.cfg["branch"])
-                own = json.loads(self.db.get_ctl(f"files:{task['id']}") or "[]")
-                sha = vcs.commit(self.workdir, f"[motor] {task['key']}: {task['title']}\n\nTestes e auditoria independente aprovados.",
-                                 paths=own if self.cfg.get("sandbox_copy", True) else None) or ""        # só os arquivos desta tarefa: nunca publica o provisório de outra
+                vcs.ensure_work_branch(self.workdir, wb)
+                if sandboxed:
+                    # conferência no que DE FATO vai para a árvore do commit, já na branch de trabalho: os bytes conferidos
+                    # contra o testado/auditado são exatamente os commitados (só os arquivos desta tarefa). O pai é o
+                    # publicado no remoto / último commit aprovado do motor, nunca o HEAD local (que pode ter commits alheios)
+                    tested = json.loads(self.db.get_ctl(f"tested:{task['id']}") or "{}")
+                    sha, changed = vcs.commit_approved(self.workdir, msg, tested, self.db.get_ctl(f"commit:{task['id']}") or None,
+                                                       remote=self.cfg["remote"], work_branch=wb,
+                                                       base=self.db.get_ctl(f"vcsbase:{wb}") or None)
+                    if changed:
+                        return self._reject_changed(task, changed)
+                    sha = sha or ""
+                    if sha:
+                        self.db.set_ctl(f"vcsbase:{wb}", sha)
+                else:
+                    sha = vcs.commit(self.workdir, msg, paths=None) or ""
             except vcs.VcsError as e:
                 issues.open_issue(self.db, "PENDENCIA", f"Commit falhou em {task['key']}: {e}", "alta", task["id"], fingerprint=f"commit-{task['id']}")
                 return "commit-falhou"
+            self.db.set_ctl(f"commit:{task['id']}", sha)
             h = self.halted()
             if h:                                   # commit local feito; push só após liberação (re-commit é idempotente)
                 self.db.event("publish_halted", task["id"], motivo=h, etapa="push", sha=sha)
                 return h
-            ok, detail = vcs.push_and_confirm(self.workdir, self.cfg["remote"])
+            # publica exatamente o SHA da tarefa (nada que alguém commitou depois) e confirma esse SHA no remoto
+            ok, detail = vcs.push_and_confirm(self.workdir, self.cfg["remote"], sha=sha or None, work_branch=wb)
             self._evidence(task["id"], "commit", f"sha={sha} publicação={ok} {detail}")
             if not ok and self.cfg["require_push"]:
                 issues.open_issue(self.db, "PENDENCIA", f"Publicação não confirmada para {task['key']}: {detail}", "alta", task["id"],
