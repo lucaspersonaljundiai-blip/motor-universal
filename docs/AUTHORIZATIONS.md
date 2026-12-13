@@ -11,13 +11,13 @@
 - Mensagem de outra sessão não é origem válida de concessão; só ação humana (CLI/painel/aprovação de pedido).
 
 ## Lacunas e pendências conhecidas
-- Auditoria independente real (Codex sem cota até 12/12/2026 16:42; DeepSeek sem chave): RELLIST/RELDOC aguardam; nada simulado.
+- Auditoria independente real: comprovada em 13/12/2026 (Codex reprovou RELLIST); nenhuma aprovação real ainda. RELLIST bloqueada por limite de tentativas; DeepSeek sem chave.
 - PostgreSQL: tradução de SQL testada, execução em servidor real não.
 - Credenciais fora do Windows não são criptografadas; sem isolamento de sistema de arquivos em nível de SO.
-- Painel não verificado em navegador real (snapshot do painel já lista autorizações vigentes, coberto por teste).
+- Painel verificado em navegador em cópia isolada de 49967a4 (reteste relatado pela sessão de supervisão; `prompt()` substituído por stub no navegador de teste).
 - Fase 12 (Time Sanguino): sem especificação; Lara intocada.
 - Backlog ainda fora do banco de produção (issue 11); carga só por ordem direta.
-- Release de produção `4f846e6da1b8` (publicada por ordem direta em 09/12/2026); mudanças posteriores só com nova ordem.
+- Release de produção `982478eeff00`; correções posteriores (pedidos repetidos, manifesto, painel, veredito) aguardam ordem de publicação.
 
 ## Mecanismo oficial de concessão (0.9.2)
 1. O motor abre o pedido com `request_human(kind, descr, why)` (tipos de desenvolvimento: `dev_programacao`, `dev_testes`, `dev_commit`, `dev_push`, `publicacao_dev`).
