@@ -4,8 +4,14 @@ from __future__ import annotations
 import json, os, shutil, subprocess, sys, threading, time, urllib.request, urllib.error, glob, re
 from dataclasses import dataclass, field
 
-from . import credentials, sandbox, security
+from . import sandbox, security
 import tomllib
+
+
+def _credentials():
+    """Importa o cofre só quando necessário: cópias isoladas excluem arquivos *credentials* por desenho."""
+    from . import credentials
+    return credentials
 
 
 @dataclass
@@ -188,10 +194,16 @@ class DeepSeekAdapter(Adapter):
         self.model, self.url = model, url
 
     def available(self):
-        return credentials.has("DEEPSEEK_API_KEY")
+        try:
+            return _credentials().has("DEEPSEEK_API_KEY")
+        except ImportError:
+            return False
 
     def run(self, prompt, cwd=None, env=None, timeout=300, on_activity=None, should_stop=None, on_start=None, mode="exec"):
-        key = credentials.get("DEEPSEEK_API_KEY")
+        try:
+            key = _credentials().get("DEEPSEEK_API_KEY")
+        except ImportError:
+            key = None
         if not key:
             return Result(False, "credencial ausente")
         body = json.dumps({"model": self.model, "messages": [{"role": "user", "content": prompt}]}).encode()
@@ -212,9 +224,12 @@ def default_registry():
     code = {"code": True, "audit": True, "plan": True}
     return [
         CommandAdapter("claude-code", ["claude", "-p", "--permission-mode", "acceptEdits"],
-                       {**code, "tools": ["editar", "shell", "git"], "permissions": ["workspace"], "limits": "login do CLI oficial", "vendor": "anthropic"}),
+                       {**code, "tools": ["editar", "shell", "git"], "permissions": ["workspace"], "limits": "login do CLI oficial", "vendor": "anthropic"},
+                       audit_argv=["claude", "-p", "--permission-mode", "plan",
+                                   "--allowedTools", "Read,Glob,Grep", "--disallowedTools", "Bash,Edit,Write,WebFetch,WebSearch"]),
         CommandAdapter("codex", ["codex", "exec", "-"],
-                       {**code, "tools": ["editar", "shell"], "permissions": ["workspace"], "limits": "login do CLI oficial", "vendor": "openai"}),
+                       {**code, "tools": ["editar", "shell"], "permissions": ["workspace"], "limits": "login do CLI oficial", "vendor": "openai"},
+                       audit_argv=["codex", "exec", "-s", "read-only", "-"]),
         DeepSeekAdapter(),
     ]
 
