@@ -171,7 +171,7 @@ class CommandAdapter(Adapter):
     def run(self, prompt, cwd, env=None, timeout=900, on_activity=None, should_stop=None, on_start=None, mode="exec"):
         base = self.audit_argv if (mode == "audit" and self.audit_argv) else self.argv
         exe = shutil.which(base[0]) or base[0]     # resolve .cmd/.exe no Windows (npm instala shims .cmd)
-        argv = [exe, *base[1:]]
+        argv = without_user_connectors([exe, *base[1:]])
         res = run_monitored(argv, cwd, env or security.clean_env(), prompt, timeout, on_activity, should_stop,
                             shell=exe.lower().endswith((".cmd", ".bat")), on_start=on_start)
         return read_cost(res) if ("--output-format", "json") in zip(base, base[1:]) else res
@@ -216,6 +216,18 @@ def default_registry():
                        {**code, "tools": ["editar", "shell"], "permissions": ["workspace"], "limits": "login do CLI oficial", "vendor": "openai"}),
         DeepSeekAdapter(),
     ]
+
+
+def without_user_connectors(argv):
+    """Os executores do motor não herdam conectores (servidores MCP) da configuração pessoal de quem usa o computador:
+    dariam à tarefa acesso a serviços alheios ao motor. O login continua o mesmo; a configuração pessoal não muda."""
+    program = os.path.splitext(os.path.basename(argv[0]))[0].lower()
+    if program == "codex" and "exec" in argv and "--ignore-user-config" not in argv:
+        i = argv.index("exec") + 1
+        return [*argv[:i], "--ignore-user-config", *argv[i:]]
+    if program == "claude" and "--strict-mcp-config" not in argv:
+        return [*argv, "--strict-mcp-config"]
+    return list(argv)
 
 
 def detect_installed():
