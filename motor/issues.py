@@ -1,6 +1,6 @@
 """Gerenciador de ERROS, PENDÊNCIAS e LACUNAS. Não existe API de exclusão: ocorrências só mudam de estado."""
 from __future__ import annotations
-import json, time
+import hashlib, json, time
 
 KINDS = ("ERRO", "PENDENCIA", "LACUNA")
 SEV = {"critica": 0, "alta": 1, "media": 2, "baixa": 3}
@@ -69,7 +69,9 @@ def _MARK_OK(descr):
 def approve(db, approval_id, by="lucas"):
     """Somente ação humana (CLI/painel autenticado) chama isto; o motor nunca aprova pedidos próprios."""
     db.exec("UPDATE approvals SET state=? WHERE id=? AND state='pending'", (f"approved:{by}", approval_id))
-    ap = db.one("SELECT kind,descr FROM approvals WHERE id=?", (approval_id,))
+    ap = db.one("SELECT kind,descr,state FROM approvals WHERE id=?", (approval_id,))
+    if ap and ap["state"] == f"approved:{by}":
+        close_human_issue(db, approval_id)
     from . import authz      # aprovação humana vira autorização lembrada (escopo exato, auditada em events)
     if ap and ap["kind"] == authz.BUNDLE_KIND and _MARK_OK(ap["descr"]):
         authz.grant_from_approval(db, ap["descr"], by, f"pedido#{approval_id}")
@@ -77,6 +79,27 @@ def approve(db, approval_id, by="lucas"):
         if not authz.find(db, ap["kind"], ap["descr"]):
             ttl = authz.DEV_TTL if ap["kind"] in authz.DEV_KINDS else None
             authz.grant(db, ap["kind"], authz.exact(ap["descr"]), by=by, source=f"pedido#{approval_id}", ttl=ttl)
+
+
+def close_human_issue(db, approval_id):
+    """Fecha a pendência 'aguardando autorização' do pedido já APROVADO, com a própria aprovação como evidência."""
+    ap = db.one("SELECT kind,descr,state FROM approvals WHERE id=?", (approval_id,))
+    if not ap or not ap["state"].startswith("approved:"):
+        return []
+    open_ = db.rows("SELECT id FROM issues WHERE fingerprint=? AND state IN ('open','in_progress','blocked')",
+                    (f"human-{ap['kind']}-{ap['descr']}"[:200],))
+    if not open_:
+        return []
+    ev = add_evidence(db, "aprovacao_humana", f"pedido#{approval_id} {ap['state']}: {ap['kind']}: {ap['descr']}")
+    for i in open_:
+        resolve(db, i["id"], ev)
+    return [i["id"] for i in open_]
+
+
+def add_evidence(db, kind, content, task_id=None):
+    content = content[-20000:]
+    return db.insert("evidence", task_id=task_id, kind=kind, content=content,
+                     sha256=hashlib.sha256(content.encode("utf-8")).hexdigest(), ts=time.time())
 
 
 def open_mandatory(db):

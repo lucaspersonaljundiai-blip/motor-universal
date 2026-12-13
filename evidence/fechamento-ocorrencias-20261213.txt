@@ -1,0 +1,20 @@
+# Evidencia de fechamento (13/12) - suite completa: 216 testes OK
+test_daemon_runs_with_release_as_cwd_not_working_tree (tests.test_guard.ReleaseTests.test_daemon_runs_with_release_as_cwd_not_working_tree) ... ok
+test_default_command_isolates_cwd_from_sys_path (tests.test_guard.ReleaseTests.test_default_command_isolates_cwd_from_sys_path) ... ok
+test_release_contains_only_committed_content (tests.test_guard.ReleaseTests.test_release_contains_only_committed_content) ... ok
+test_agent_process_alive_without_writes_is_silent_work_not_idle (tests.test_isolation.ActivityTests.test_agent_process_alive_without_writes_is_silent_work_not_idle) ... ok
+test_nothing_happening_is_idle_open_session (tests.test_isolation.ActivityTests.test_nothing_happening_is_idle_open_session) ... ok
+test_pending_human_request_without_writes_or_agents_is_waiting_for_human (tests.test_isolation.ActivityTests.test_pending_human_request_without_writes_or_agents_is_waiting_for_human) ... ok
+test_recent_commit_counts_as_progress (tests.test_isolation.ActivityTests.test_recent_commit_counts_as_progress) ... ok
+test_recent_write_means_work_in_progress_even_with_pending_human_request (tests.test_isolation.ActivityTests.test_recent_write_means_work_in_progress_even_with_pending_human_request) ... ok
+test_human_approval_resolves_its_pendency_with_evidence (tests.test_approval_closes_issue.ApprovalClosesIssueTests.test_human_approval_resolves_its_pendency_with_evidence) ... ok
+test_unapproved_request_keeps_pendency_open (tests.test_approval_closes_issue.ApprovalClosesIssueTests.test_unapproved_request_keeps_pendency_open) ... ok
+Ran 75 tests in 98.020s
+OK
+## processo do daemon de producao (linha de comando) e release atual
+C:\Users\Lucas\AppData\Local\Programs\Python\Python314\python.exe -P -m motor.cli daemon --workdir C:/Users/Lucas/motor-universal
+982478eeff00
+2026-12-09 21:33:17 daemon_iniciado reason=atualizacao pid=932 release=bade4d79a255
+2026-12-09 21:53:18 daemon_iniciado reason=atualizacao pid=7436 release=982478eeff00
+2026-12-12 07:34:38 daemon_iniciado reason=inicio pid=9796 release=982478eeff00
+2026-12-13 08:39:29 daemon_iniciado reason=inicio pid=8740 release=982478eeff00
