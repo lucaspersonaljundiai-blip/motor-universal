@@ -81,6 +81,9 @@ class Engine:
             if planner.pending_deps(self.db, t):
                 waiting = True          # dependente provisória: retida até as dependências serem aprovadas (nada é publicado antes)
                 continue
+            if t["state"] == "awaiting_audit" and float(self.db.get_ctl(f"audit_after:{t['id']}") or 0) > time.time():
+                waiting = True
+                continue
             r = self._finalize(t) if t["state"] == "awaiting_push" else self._audit_stage(t, retry=True)
             if r in ("auditoria-pendente", "publicacao-pendente", "commit-falhou", "auditoria-inconclusiva"):
                 waiting = True          # depende de recurso externo: segue com as tarefas independentes
@@ -326,7 +329,8 @@ class Engine:
 
         test_out, test_ok = "", False
         if not problems:
-            test_out, test_ok = self._run_tests(spec, mon)
+            with self._alive(task["id"]):
+                test_out, test_ok = self._run_tests(spec, mon)
             if not test_ok:
                 problems.append("testes reprovados")
         fp = fingerprint("\n".join(problems) + "\n" + (test_out or out))
@@ -365,6 +369,16 @@ class Engine:
         r = run_monitored(cmd, self.workdir, security.clean_env(), None, spec.get("test_timeout", 600),
                           mon.on_activity, None, shell=True)
         return security.redact(r.output), r.ok
+
+    def _alive(self, task_id=None):
+        ttl = self.cfg.get("lease_ttl", watchdog.LEASE_TTL)
+
+        def beat():
+            if task_id is not None:
+                watchdog.renew(self.db, task_id, self.owner, ttl)
+            if getattr(self, "heartbeat_path", None):
+                watchdog.heartbeat_file(self.heartbeat_path)
+        return watchdog.keepalive(beat, min(self.cfg.get("check_interval", watchdog.CHECK_INTERVAL), ttl / 3))
 
     def _revert_protected(self, snap):
         pass  # reversão é feita via git quando disponível; a tentativa já conta como falha e abre ocorrência
@@ -421,7 +435,8 @@ class Engine:
                   "Verifique requisito atendido, testes não manipulados e ausência de regressão/segredos. "
                   "Primeira linha OBRIGATÓRIA: 'VEREDITO: APROVADO' ou 'VEREDITO: REPROVADO', depois as justificativas.")
         h0 = security.tree_hash(self.workdir)
-        res = aud.run(prompt, self.workdir, security.clean_env(), self.cfg.get("audit_timeout", 900), None, None, mode="audit")
+        with self._alive():
+            res = aud.run(prompt, self.workdir, security.clean_env(), self.cfg.get("audit_timeout", 900), None, None, mode="audit")
         self.budget.record(task["id"], aud.name, res.cost, res.seconds)
         notes = security.redact(res.output)
         if not res.ok and states.is_quota(notes):
@@ -456,7 +471,18 @@ class Engine:
             self._invalidate_dependents(task, "auditoria reprovou a dependência")
             return "auditoria-reprovada"
         self.db.update("tasks", task["id"], state="awaiting_audit")
+        self._delay_audit(task["id"])
         return "auditoria-inconclusiva"
+
+    def _delay_audit(self, tid):
+        """Auditor que falha seguidamente não é chamado a cada ciclo (gastaria cota em laço): 1, 2, 4... até 60 min."""
+        n = 0
+        for r in self.db.rows("SELECT verdict FROM audits WHERE task_id=? ORDER BY id DESC", (tid,)):
+            if r["verdict"] != "inconclusivo":
+                break
+            n += 1
+        if n >= 2:
+            self.db.set_ctl(f"audit_after:{tid}", str(time.time() + min(60 * 2 ** (n - 2), 3600)))
 
     def _invalidate_dependents(self, task, why):
         """Se a dependência precisa mudar, tudo que rodou provisoriamente sobre ela perde validade: volta a 'ready' para
@@ -497,7 +523,7 @@ class Engine:
                 vcs.ensure_work_branch(self.workdir, self.cfg["branch"])
                 own = json.loads(self.db.get_ctl(f"files:{task['id']}") or "[]")
                 sha = vcs.commit(self.workdir, f"[motor] {task['key']}: {task['title']}\n\nTestes e auditoria independente aprovados.",
-                                 paths=own or None) or ""        # só os arquivos desta tarefa: nunca publica o provisório de outra
+                                 paths=own if self.cfg.get("sandbox_copy", True) else None) or ""        # só os arquivos desta tarefa: nunca publica o provisório de outra
             except vcs.VcsError as e:
                 issues.open_issue(self.db, "PENDENCIA", f"Commit falhou em {task['key']}: {e}", "alta", task["id"], fingerprint=f"commit-{task['id']}")
                 return "commit-falhou"

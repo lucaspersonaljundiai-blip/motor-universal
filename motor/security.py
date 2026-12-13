@@ -52,12 +52,26 @@ def _read(p):
         return ""
 
 
+def _chunks(p, size=1_000_000, overlap=4096):
+    """Arquivo inteiro em blocos sobrepostos: segredo no fim de arquivo grande também é visto."""
+    try:
+        with open(p, "r", encoding="utf-8", errors="ignore") as fh:
+            tail = ""
+            while block := fh.read(size):
+                yield tail + block
+                tail = block[-overlap:]
+    except OSError:
+        return
+
+
 def scan_tree(root, only=None):
     """Retorna [(arquivo, tipo)] de segredos. NUNCA retorna o valor encontrado."""
     hits = []
     for p in (only or iter_files(root)):
-        for kind in scan_text(_read(p)):
-            hits.append((os.path.relpath(p, root), kind))
+        kinds = []
+        for text in _chunks(p):
+            kinds += [k for k in scan_text(text) if k not in kinds]
+        hits += [(os.path.relpath(p, root), k) for k in kinds]
     return hits
 
 

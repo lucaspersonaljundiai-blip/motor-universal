@@ -6,6 +6,7 @@
 - recover() devolve à fila tarefas órfãs após reinício."""
 from __future__ import annotations
 import json, os, threading, time
+from contextlib import contextmanager
 
 from . import sandbox, security, states
 
@@ -164,6 +165,27 @@ class Monitor:
 
     def stop(self):
         self._stop.set()
+
+
+@contextmanager
+def keepalive(beat, interval):
+    """Sinal de vida durante etapas longas do PRÓPRIO motor (testes, auditoria), que têm timeout próprio. Sem isto a
+    guarda toma a etapa por travamento, mata o daemon e a tarefa recomeça em laço, sem gastar tentativa."""
+    stop = threading.Event()
+
+    def loop():
+        while True:
+            try:
+                beat()
+            except Exception:
+                pass                        # falha pontual de banco/arquivo: tenta no próximo ciclo
+            if stop.wait(interval):
+                return
+    th = threading.Thread(target=loop, daemon=True); th.start()
+    try:
+        yield
+    finally:
+        stop.set(); th.join(timeout=5)
 
 
 def heartbeat_file(path):

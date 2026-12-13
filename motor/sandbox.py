@@ -146,7 +146,7 @@ class Sandbox:
         immut = list(IMMUTABLE_GLOBS) + list(extra_immutable)
         for rel in sorted(changed):
             src, dst = os.path.join(self.path, rel), os.path.abspath(os.path.join(real, rel))
-            if rel.startswith("/") or ".." in rel.split("/") or not (dst + os.sep).startswith(real + os.sep):
+            if rel.startswith("/") or ".." in rel.split("/") or unsafe_name(rel) or not (dst + os.sep).startswith(real + os.sep):
                 rejected[rel] = "caminho"; continue
             if _match(rel, immut):
                 rejected[rel] = "imutavel"; continue
@@ -168,6 +168,11 @@ class Sandbox:
 
     def cleanup(self):
         shutil.rmtree(self.path, ignore_errors=True)
+
+
+def unsafe_name(rel):
+    """O Windows ignora ponto/espaço no fim de um nome: 'CLAUDE.md.' escaparia dos globs e gravaria no protegido."""
+    return any(part.endswith((" ", ".")) for part in rel.split("/") if part not in (".", ".."))
 
 
 def guard_paths(workdir):

@@ -143,7 +143,9 @@ class Db:
     def set_ctl(self, key, value):
         with self.lock:
             if not self.cas("UPDATE control SET value=?, ts=? WHERE key=?", (value, time.time(), key)):
-                self.exec("INSERT INTO control(key,value,ts) VALUES(?,?,?)", (key, value, time.time()))
+                # outro processo (guarda, painel, daemon) pode inserir a mesma chave neste intervalo
+                self.exec("INSERT INTO control(key,value,ts) VALUES(?,?,?) "
+                          "ON CONFLICT(key) DO UPDATE SET value=excluded.value, ts=excluded.ts", (key, value, time.time()))
 
     def close(self):
         try:

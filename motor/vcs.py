@@ -32,7 +32,10 @@ def ensure_work_branch(repo, name):
 def commit(repo, message, paths=None):
     if branch(repo) in PROTECTED:
         raise VcsError("commit direto na branch principal é proibido")
-    git(repo, "add", *(paths or ["-A"]))
+    if paths is None:
+        git(repo, "add", "-A")
+    elif paths:                     # lista vazia: a tarefa não mudou nada, não arrasta arquivo alheio
+        git(repo, "add", *paths)
     staged = git(repo, "diff", "--cached", "--name-only").splitlines()
     if not staged:
         return git(repo, "rev-parse", "HEAD") if has_commits(repo) else None
@@ -51,7 +54,7 @@ def has_commits(repo):
 
 import re as _re
 # Nomes de arquivos de DADOS sensíveis (código como credentials.py não entra: o conteúdo dele já é varrido por padrões)
-SENSITIVE_NAME = _re.compile(r"^(\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519).*|.*\.(pem|pfx|p12|key)|credentials(\.(json|txt|ya?ml|xml|ini|toml|csv|cfg))?)$", _re.I)
+SENSITIVE_NAME = _re.compile(r"^(\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519).*|.*\.(pem|pfx|p12|key|jks|keystore)|\.(netrc|npmrc|pypirc)|credentials(\.(json|txt|ya?ml|xml|ini|toml|csv|cfg))?)$", _re.I)
 
 
 def scan_pending(repo, remote="origin"):
