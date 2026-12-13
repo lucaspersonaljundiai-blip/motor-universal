@@ -17,11 +17,14 @@ def current_path(state_dir):
 def current(state_dir):
     """(sha12, caminho) da release atual, ou (None, None)."""
     try:
-        short = open(current_path(state_dir), encoding="utf-8").read().strip()
-    except OSError:
+        with open(current_path(state_dir), encoding="utf-8") as fh:
+            short = fh.read().strip()
+    except (OSError, ValueError):                  # ValueError cobre bytes não UTF-8
         return None, None
+    if not short or short in (".", "..") or any(c in short for c in "/\\:\x00") or os.sep in short:
+        return None, None                          # nome inválido (vazio/traversal): CURRENT não aponta p/ release
     path = os.path.join(state_dir, "releases", short)
-    return (short, path) if short and os.path.isdir(path) else (None, None)
+    return (short, path) if os.path.isdir(path) else (None, None)
 
 
 def _files(root):
@@ -74,8 +77,9 @@ def verify(state_dir, short):
 
 def _read(state_dir, name):
     try:
-        return open(os.path.join(state_dir, "releases", name), encoding="utf-8").read().strip() or None
-    except OSError:
+        with open(os.path.join(state_dir, "releases", name), encoding="utf-8") as fh:
+            return fh.read().strip() or None
+    except (OSError, ValueError):
         return None
 
 
@@ -86,17 +90,28 @@ def _write(state_dir, name, val):
 
 
 def is_bad(state_dir, short):
-    return short in (_read(state_dir, "BAD") or "").split(",")
+    """BAD ausente = nada marcado; BAD ilegível = falha fechada (qualquer release é considerada ruim)."""
+    try:
+        with open(os.path.join(state_dir, "releases", "BAD"), encoding="utf-8") as fh:
+            marked = fh.read().strip()
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    return short in marked.split(",")
 
 
 def rollback(state_dir, why=""):
     """Volta CURRENT para a release anterior ÍNTEGRA e marca a atual como ruim. Devolve (short, path) ou (None, None)."""
     cur = _read(state_dir, "CURRENT"); prev = _read(state_dir, "PREVIOUS")
-    if cur:
-        _write(state_dir, "BAD", ",".join(filter(None, [_read(state_dir, "BAD"), cur])))
-    if not prev or verify(state_dir, prev):
+    try:
+        if cur:                                    # BAD corrompido é regravado com a release atual marcada
+            _write(state_dir, "BAD", ",".join(filter(None, [_read(state_dir, "BAD"), cur])))
+        if not prev or verify(state_dir, prev):
+            return None, None
+        _write(state_dir, "CURRENT", prev); _write(state_dir, "PREVIOUS", "")
+    except OSError:                                # arquivo de controle não gravável: sem rollback, sem exceção
         return None, None
-    _write(state_dir, "CURRENT", prev); _write(state_dir, "PREVIOUS", "")
     return current(state_dir)
 
 

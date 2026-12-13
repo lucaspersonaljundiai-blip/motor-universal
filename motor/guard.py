@@ -119,10 +119,11 @@ class Guard:
             self.log("daemon_encerrado", why=why, pid=self.proc.pid)
             self.proc = None
 
-    def build_env(self):
-        """Com release congelada: o daemon roda do código COMMITADO (PYTHONPATH), com estado compartilhado do repositório."""
+    def build_env(self, pinned=None):
+        """Com release congelada: o daemon roda do código COMMITADO (PYTHONPATH), com estado compartilhado do repositório.
+        `pinned` = (short, path) JÁ VALIDADO por resolve_release(); nunca se relê CURRENT entre validar e executar."""
         env = os.environ.copy()
-        short, path = release.current(self.state)
+        short, path = pinned if pinned is not None else release.current(self.state)
         self.release_id = short
         if path:
             env["PYTHONPATH"] = path + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
@@ -130,30 +131,62 @@ class Guard:
             env.setdefault("MOTOR_ADAPTERS", os.path.join(ROOT, "config", "adapters.json"))
         return env
 
-    def ensure_release_ok(self):
-        """Valida a integridade da release atual ANTES de executar; corrompida/ruim -> rollback. False = nada seguro p/ rodar."""
+    def _problems(self, short):
+        """Violações da release `short` (íntegra e não marcada ruim = []). Nunca levanta exceção (falha fechada)."""
+        try:
+            bad = release.verify(self.state, short)
+            if not bad and release.is_bad(self.state, short):
+                bad = ["marcada_ruim"]
+            return bad
+        except Exception as e:
+            return ["verificacao_falhou:" + type(e).__name__]
+
+    def release_state(self):
+        """Estado de controle SEM efeitos colaterais: ('arvore', None) sem arquivo CURRENT; ('ok', short) release íntegra;
+        ('invalida', short|None) CURRENT corrompido/sem pasta, release adulterada ou BAD ilegível/marcado."""
+        if not os.path.lexists(release.current_path(self.state)):
+            return "arvore", None
         short = release.current(self.state)[0]
         if short is None:
-            return True                                      # sem release: modo árvore (desenvolvimento)
-        bad = release.verify(self.state, short) or (["marcada_ruim"] if release.is_bad(self.state, short) else [])
-        if not bad:
-            return True
-        self.log("release_reprovada", release=short, motivos=";".join(bad)[:200])
-        rb = release.rollback(self.state)
-        if rb[0]:
-            self.log("rollback", de=short, para=rb[0]); return True
-        self.log("rollback_indisponivel", release=short); return False
+            return "invalida", None
+        return ("invalida" if self._problems(short) else "ok"), short
+
+    def resolve_release(self):
+        """Valida a release atual ANTES de executar e devolve exatamente o que foi validado:
+        ('arvore', None) | ('release', (short, path)) | None (nada seguro para rodar). Inválida -> rollback p/ PREVIOUS íntegra."""
+        for _ in range(3):
+            if not os.path.lexists(release.current_path(self.state)):
+                return "arvore", None                        # sem arquivo CURRENT: modo árvore (desenvolvimento)
+            short, path = release.current(self.state)
+            bad = ["current_invalido"] if short is None else self._problems(short)
+            if not bad:
+                return "release", (short, path)
+            self.log("release_reprovada", release=short or "-", motivos=";".join(bad)[:200])
+            rb = release.rollback(self.state)
+            if not rb[0]:
+                break
+            self.log("rollback", de=short or "-", para=rb[0])   # a release revertida é revalidada na próxima volta
+        self.log("rollback_indisponivel", release="-"); return None
+
+    def ensure_release_ok(self):
+        return self.resolve_release() is not None
 
     def start_daemon(self, reason):
-        if not self.ensure_release_ok():
-            self.proc = None; return
+        self.proc = None
+        res = self.resolve_release()
+        if res is None:
+            return                                           # falha fechada: nunca cai na árvore de trabalho
+        mode, pinned = res
+        if mode == "arvore":
+            env = self.build_env((None, None))
+        else:
+            env = self.build_env(pinned)
         self.job = sandbox.JobObject(max_processes=512, max_memory_mb=16384)
-        env = self.build_env()
         cwd = self.workdir if os.path.isdir(self.workdir) else ROOT
-        if env.get("MOTOR_DB") and self.release_id:
+        if mode == "release":
             # 'python -m' poe o cwd ANTES do PYTHONPATH no sys.path: com cwd na arvore de trabalho o daemon importava o
-            # codigo nao congelado (e a integridade disparava a cada edicao). Roda do cwd da release.
-            cwd = release.current(self.state)[1]
+            # codigo nao congelado (e a integridade disparava a cada edicao). Roda do cwd da release validada.
+            cwd = pinned[1]
         self.proc = subprocess.Popen(self.command, cwd=cwd, env=env,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                      creationflags=NO_WINDOW)
@@ -166,19 +199,32 @@ class Guard:
     def run_once(self):
         """Uma verificação. Retorna: 'ok' | 'iniciado' | 'recuperado' | 'pausado' | 'emergencia' | 'banco_inacessivel'."""
         if self.running():
-            now_rel = release.current(self.state)[0]
-            if now_rel and now_rel != self.release_id:        # nova versão publicada: troca explícita e rastreável
+            # a cada verificação: CURRENT/BAD/integridade são reconferidos com o daemon rodando (corrupção em execução)
+            status, now_rel = self.release_state()
+            if status == "invalida":
+                self.log("release_reprovada_em_execucao", release=now_rel or "-", rodando=self.release_id or "arvore")
+                self.stop_daemon("release_invalida")          # nunca segue rodando com controle corrompido/adulterado
+                if (h := self.human_halt()):
+                    return h
+                self.start_daemon("release_invalida"); return "recuperado" if self.proc else "release_invalida"
+            if status == "ok" and now_rel != self.release_id:  # nova versão publicada: troca explícita e rastreável
                 self.log("nova_versao", de=self.release_id or "arvore", para=now_rel)
                 self.stop_daemon("atualizacao")
                 if (h := self.human_halt()):
                     return h
                 self.start_daemon("atualizacao"); return "atualizado" if self.proc else "release_invalida"
+            if status == "arvore" and self.release_id and self._problems(self.release_id):
+                self.stop_daemon("release_invalida")          # sem CURRENT, mas a release em execução foi adulterada
+                if (h := self.human_halt()):
+                    return h
+                self.start_daemon("release_invalida"); return "recuperado" if self.proc else "release_invalida"
             if self.hb_age() > self.hb_timeout:
                 self.log("falha_detectada", tipo="heartbeat_obsoleto", idade=round(self.hb_age()))
                 self.stop_daemon("heartbeat")
                 if (h := self.human_halt()):
                     return h
-                self.restarts += 1; self.start_daemon("recuperacao_heartbeat"); return "recuperado"
+                self.restarts += 1; self.start_daemon("recuperacao_heartbeat")
+                return "recuperado" if self.proc else "release_invalida"
             return "ok"
         crashed = self.proc is not None
         if crashed:
@@ -193,7 +239,8 @@ class Guard:
             self.log("nao_inicia", motivo=h)                 # a pausa/emergência de Lucas prevalece
             return h
         if crashed:
-            self.restarts += 1; self.start_daemon("recuperacao_queda"); return "recuperado"
+            self.restarts += 1; self.start_daemon("recuperacao_queda")
+            return "recuperado" if self.proc else "release_invalida"
         self.start_daemon("inicio"); return "iniciado" if self.proc else "release_invalida"
 
     def loop(self):
