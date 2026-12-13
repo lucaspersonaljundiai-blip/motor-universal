@@ -2,14 +2,16 @@
 from __future__ import annotations
 import argparse, json, os, sys
 
-from . import adapters, dashboard, planner
+from . import dashboard, planner
 from .db import Db
-from .engine import Engine
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def build(args):
+    from . import adapters
+    from .engine import Engine
+
     db = Db(args.db)
     reg = adapters.load_registry(os.environ.get("MOTOR_ADAPTERS") or os.path.join(ROOT, "config", "adapters.json"))
     cfg = {"instructions": [os.path.join(ROOT, f) for f in ("AGENTS.md", "MISSION.md")], "heartbeat": os.environ.get("MOTOR_HEARTBEAT") or os.path.join(ROOT, "state", "heartbeat"),
@@ -28,7 +30,18 @@ def main(argv=None):
     ap.add_argument("--exit-when-idle", action="store_true")
     ap.add_argument("--staged", action="store_true"); ap.add_argument("--pending", action="store_true")
     ap.add_argument("--poll", type=float, default=5.0)
-    a = ap.parse_args(argv)
+    a, extras = ap.parse_known_args(argv)
+    revoking = a.cmd == "authz" and a.arg == "revoke"
+    if extras and not (revoking and a.rest is None and len(extras) == 1):
+        ap.error("unrecognized arguments: " + " ".join(extras))
+    if revoking:
+        try:
+            rid = int(a.rest or "")
+        except ValueError:
+            rid = 0
+        if rid <= 0:
+            print("erro: o id da autorização deve ser um número inteiro positivo; nada foi revogado", file=sys.stderr)
+            return 2
     if a.cmd == "scan":          # usado pelos hooks do git: rápido, sem abrir banco nem adaptadores
         from . import security, vcs
         repo = os.getcwd()
@@ -73,6 +86,16 @@ def main(argv=None):
         if problems:
             print("DEPENDÊNCIAS RECUSADAS: " + "; ".join(problems), file=sys.stderr); return 1
         return deps.install(req, allow)
+    if a.cmd == "authz":        # authz list | authz revoke <id>  (conceder: pelo painel/aprovação de pedido, por humano)
+        from . import authz
+        db = Db(a.db)
+        try:
+            if revoking:
+                authz.revoke(db, rid)
+            print(json.dumps(authz.listing(db), ensure_ascii=False, indent=1, default=str))
+        finally:
+            db.close()
+        return 0
     db, reg, eng = build(a)
     if a.cmd == "mission":
         src = open(a.arg, encoding="utf-8").read()
@@ -91,6 +114,7 @@ def main(argv=None):
             if r in ("ocioso", "sem-missão", "pausado", "emergência", "limite", "aguardando", "sem-executor", "auditoria-pendente", "aguardando-humano", "pendente-externo", "executor-indisponivel"):
                 time.sleep(a.poll)
     elif a.cmd == "detect":
+        from . import adapters
         found = adapters.detect_installed()
         p = os.path.join(ROOT, "state", "adapters.local.json")      # state/ é ignorado pelo git: caminhos locais não vão ao GitHub
         os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -102,11 +126,6 @@ def main(argv=None):
     elif a.cmd == "audit":
         m = db.one("SELECT id FROM missions ORDER BY id DESC LIMIT 1")
         rep = eng.coverage_audit(m["id"]); print(json.dumps(rep, ensure_ascii=False, indent=1)); return 0 if rep["complete"] else 2
-    elif a.cmd == "authz":        # authz list | authz revoke <id>  (conceder: pelo painel/aprovação de pedido, por humano)
-        from . import authz
-        if a.arg == "revoke" and a.rest:
-            authz.revoke(db, int(a.rest))
-        print(json.dumps(authz.listing(db), ensure_ascii=False, indent=1, default=str))
     elif a.cmd == "pause":
         db.set_ctl("paused", "1")
     elif a.cmd == "resume":

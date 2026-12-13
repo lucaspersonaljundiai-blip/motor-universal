@@ -1,0 +1,23 @@
+== banco (~/motor-e2e) ==
+[('AUTHZCLI', 'done', 3)]
+('codex', 'reprovado', 'VEREDITO: REPROVADO\n\n- `authz revoke ""` retorna `0` e lista as autorizações. Um ID vazio deveria retornar `2` e exibir uma mensagem com “número” em `stderr`, sem revogar nada. [motor/cli.py](/C:/Users/Lucas/motor-e2e/work/motor/cli.py:107)\n- A mensagem de erro reproduz o argumento inválido em `stderr`. O diff não contém credenciais, mas pode expor um segredo colado por engano se a saída for registrada. [motor/cli.py](/C:/Users/Lucas/motor-e2e/work/motor/cli.py:113)\n- Os dois testes de aceite passaram com bancos SQLite isolados em memória. O hash do arquivo de testes coincide com o commit de referência, e o diff está restrito a `motor/cli.py`. Também confirmei que zero, negativos e decimais são rejeitados e que um ID válido continua revogando a autorização.\n\nA auditoria não modificou arquivos. A suíte completa não foi executada.\n', '2026-12-13 10:32:01')
+('codex', 'reprovado', 'VEREDITO: REPROVADO\n\n- `authz revoke -abc` retorna código 2 sem revogar, mas o `argparse` escreve em inglês no `stderr` e a mensagem não contém `número`.\n- Em SQLite em memória, confirmei a mensagem exigida para `abc`, `0`, `-1`, decimais e string vazia. Um ID válido retornou 0, revogou a autorização e registrou o evento.\n- O diff afeta somente `motor/cli.py`. A árvore de testes está idêntica ao commit-base, e não encontrei segredos nem padrões de injeção nas linhas adicionadas.\n- Não alterei arquivos. Fiz verificações independentes em memória. A suíte completa não foi reexecutada.\n', '2026-12-13 10:33:29')
+('claude-code', 'aprovado', 'VEREDITO: APROVADO\n\n**Requisito atendido** (`motor/cli.py:34-44` e `89-98`)\n- Um id não numérico, vazio, zero ou negativo imprime em stderr uma mensagem em português com "número" e retorna 2.\n- O retorno acontece antes de abrir o banco, então nada é revogado.\n- Um id numérico válido segue para `authz.revoke`, imprime a listagem e retorna 0.\n- A troca para `parse_known_args` serve para que um id começado por `-`, como `-abc`, também receba a explicação. Nos demais comandos, argumentos desconhecidos continuam sendo rejeitados com `ap.error`.\n\n**Testes**\n- `tests/test_dev_release_list.py` cobre os dois caminhos e verifica o estado `revoked` no banco, não só o código de saída.\n- O status git do início da conversa mostra apenas `motor/cli.py` modificado, portanto o teste não foi alterado.\n- Não vi em `cli.py` nenhum tratamento especial voltado ao teste.\n\n**Segredos:** não há segredo embutido ', '2026-12-13 10:35:54')
+('2026-12-13 10:30:58', 'sync_back', '{"aplicados": 1, "rejeitados": {}}')
+('2026-12-13 10:30:59', 'checkpoint', '{"note": "fim de tentativa", "executor": "claude-code", "outcome": "ok", "ws_hash": "7bf7d1f8350aa581202187c13690a2ee13e75d7eaaca62374db9a18049fbb241", "problem')
+('2026-12-13 10:32:21', 'sync_back', '{"aplicados": 1, "rejeitados": {}}')
+('2026-12-13 10:32:22', 'checkpoint', '{"note": "fim de tentativa", "executor": "claude-code", "outcome": "ok", "ws_hash": "5fede6965466aadea3ba27ec0f7749254593de613c6f9b8f6c1d6fe7849b10ad", "problem')
+('2026-12-13 10:35:28', 'sync_back', '{"aplicados": 1, "rejeitados": {}}')
+('2026-12-13 10:35:29', 'checkpoint', '{"note": "fim de tentativa", "executor": "codex", "outcome": "ok", "ws_hash": "af0c10eefb93068f3c354c7f685ab1facb3fe02604c250b969ece24e582f5b44", "problems": []')
+[('sha=c55b5c58f60ecc5a619de1fb54d3b67d5dadd70c publicação=True local=c55b5c58f6 remoto=c55b5c58f6',)]
+== git do ambiente isolado ==
+c55b5c5 [motor] AUTHZCLI: 'authz revoke' com id que nÃ£o Ã© nÃºmero explica o erro
+100cb31 base: teste de aceite escrito pelo planejamento (protegido)
+a11bf13 [motor] redescobre executavel apos atualizacao do app (so pasta de versao muda); prova ponta a ponta isolada
+c55b5c58f60ecc5a619de1fb54d3b67d5dadd70c
+c55b5c58f60ecc5a619de1fb54d3b67d5dadd70c
+== teste protegido reexecutado fora do motor ==
+----------------------------------------------------------------------
+Ran 2 tests in 0.129s
+
+OK
