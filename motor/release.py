@@ -57,6 +57,8 @@ def verify(state_dir, short):
         seal = open(_seal_path(state_dir, short), encoding="utf-8").read().strip()
     except (OSError, ValueError):
         return ["manifesto_ausente"]
+    if not isinstance(man, dict):
+        return ["manifesto_adulterado"]        # JSON válido mas com formato errado: reprova sem derrubar a guarda
     bad = []
     if hashlib.sha256(json.dumps(man, sort_keys=True).encode()).hexdigest() != seal:
         bad.append("manifesto_adulterado")
