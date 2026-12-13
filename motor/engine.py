@@ -339,10 +339,12 @@ class Engine:
         fp = fingerprint("\n".join(problems) + "\n" + (test_out or out))
         outcome = "ok" if not problems else "falha"
         prev_hash = prior[-1]["ws_hash"] if prior else None
-        self.db.insert("attempts", task_id=task["id"], executor=ex.name, strategy=strategy, started=t0, ended=time.time(),
-                       outcome=outcome, fingerprint=fp if problems else "", ws_hash=ws_hash,
-                       detail=json.dumps({"problems": problems, "tail": (test_out or out)[-1500:]}))
-        self.db.cas("UPDATE tasks SET attempts=attempts+1, executor=? WHERE id=?", (ex.name, task["id"]))
+        with watchdog.transaction(self.db):                 # tentativa + contador zerado: tudo ou nada
+            self.db.insert("attempts", task_id=task["id"], executor=ex.name, strategy=strategy, started=t0, ended=time.time(),
+                           outcome=outcome, fingerprint=fp if problems else "", ws_hash=ws_hash,
+                           detail=json.dumps({"problems": problems, "tail": (test_out or out)[-1500:]}))
+            self.db.cas("UPDATE tasks SET attempts=attempts+1, executor=? WHERE id=?", (ex.name, task["id"]))
+            self.db.set_ctl(f"recov:{task['id']}", "0")    # tentativa concluída: zera o contador de recuperações
         watchdog.checkpoint(self.db, task["id"], note="fim de tentativa", executor=ex.name, outcome=outcome,
                             ws_hash=ws_hash, output=(test_out or out)[-2000:], problems=problems)
 

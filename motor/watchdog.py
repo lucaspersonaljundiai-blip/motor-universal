@@ -13,6 +13,7 @@ from . import sandbox, security, states
 CHECK_INTERVAL = 60
 STALL_AFTER = 300
 LEASE_TTL = 120
+MAX_RECOVERIES = 3      # na 3ª recuperação seguida sem tentativa concluída a tarefa é bloqueada
 
 
 def acquire(db, task_id, owner, ttl=LEASE_TTL):
@@ -38,27 +39,94 @@ def checkpoint(db, task_id, **data):
     db.event("checkpoint", task_id, **{k: v for k, v in data.items() if k != "output"})
 
 
+@contextmanager
+def transaction(db):
+    """Transação explícita: tudo ou nada. SQLite: BEGIN IMMEDIATE (trava de escrita já no início, serializa
+    leitura-decisão-escrita entre processos). PostgreSQL: BEGIN (usar SELECT ... FOR UPDATE nas releituras).
+    db.lock fica retido até o fim para que outras threads não usem a mesma conexão no meio da transação."""
+    with db.lock:
+        db.exec("BEGIN" if db.pg else "BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            db.exec("ROLLBACK")
+            raise
+        db.exec("COMMIT")
+
+
+def _block_issue(db, task_id, n):
+    from . import issues
+    return issues.open_issue(db, "ERRO", f"Tarefa {task_id} recuperada {n} vezes seguidas sem concluir tentativa; bloqueada",
+                             "alta", task_id, fingerprint=f"recov-{task_id}")
+
+
+def _recover_one(db, task_id, now):
+    """Recupera UMA tarefa em transação única: rechecagem da lease vencida, contador, transição e ocorrência são
+    gravados juntos ou não são gravados. Quem perde a corrida (outra chamada já recuperou) não conta nada.
+    Retorna (recuperada?, valor de pid:<id> a tratar após o commit)."""
+    lock = " FOR UPDATE" if db.pg else ""
+    with transaction(db):
+        if not db.one(f"SELECT id FROM tasks WHERE id=? AND state='running' AND lease_expires<?{lock}", (task_id, now)):
+            return False, None                       # já recuperada/renovada por outro: nada a contar
+        pid_val = db.get_ctl(f"pid:{task_id}")
+        if pid_val and pid_val != "0":
+            db.set_ctl(f"pid:{task_id}", "0")
+        n = int(db.get_ctl(f"recov:{task_id}") or 0) + 1    # recuperações seguidas sem tentativa concluída
+        db.set_ctl(f"recov:{task_id}", str(n))
+        new_state = "blocked" if n >= MAX_RECOVERIES else "ready"
+        if not db.cas("UPDATE tasks SET state=?, lease_owner=NULL, lease_expires=0 WHERE id=? AND state='running' "
+                      "AND lease_expires<?", (new_state, task_id, now)):
+            raise RuntimeError(f"transição de recuperação da tarefa {task_id} não aplicada")   # ROLLBACK de tudo
+        if new_state == "blocked":
+            _block_issue(db, task_id, n)
+            db.event("recovery_limit", task_id, recoveries=n)
+        else:
+            db.event("recovered", task_id, reason="lease expirada")
+    return True, pid_val
+
+
+def _kill_orphan(db, task_id, val):
+    pid_s, _, ct = val.partition(":")
+    cur = sandbox.proc_ctime(int(pid_s))
+    if cur is None:
+        return                                      # já morreu (ex.: Job Object)
+    if ct and int(ct) == cur:                       # mesma identidade (pid + horário de criação): é o nosso executor
+        from .adapters import kill_pid_tree
+        kill_pid_tree(int(pid_s))
+        db.event("orphan_killed", task_id, pid=int(pid_s))
+    else:                                           # PID reutilizado por outro processo: NÃO matar
+        db.event("orphan_pid_reused", task_id, pid=int(pid_s))
+
+
+def _repair_blocked_without_issue(db):
+    """Estado legado (gravado antes da transação única): tarefa bloqueada pelo limite sem ocorrência aberta depois do
+    último incremento do contador. Abre a ocorrência que faltou."""
+    for t in db.rows("SELECT id FROM tasks WHERE state='blocked'"):
+        c = db.one("SELECT value, ts FROM control WHERE key=?", (f"recov:{t['id']}",))
+        if not c or int(c["value"] or 0) < MAX_RECOVERIES:
+            continue
+        if db.one("SELECT id FROM issues WHERE fingerprint=? AND created>=?", (f"recov-{t['id']}", c["ts"])):
+            continue
+        with transaction(db):
+            _block_issue(db, t["id"], int(c["value"]))
+            db.event("recovery_limit_repaired", t["id"], recoveries=int(c["value"]))
+
+
 def recover(db):
-    """Após reinício: tarefas 'running' com lease expirada voltam a 'ready' (checkpoint preservado)."""
+    """Após reinício: tarefas 'running' com lease expirada voltam a 'ready' (checkpoint preservado); na
+    MAX_RECOVERIES-ª recuperação seguida sem tentativa concluída ficam 'blocked' com ocorrência vinculada."""
     now = time.time()
     orphans = db.rows("SELECT id FROM tasks WHERE state='running' AND lease_expires<?", (now,))
+    done = []
     for o in orphans:
-        val = db.get_ctl(f"pid:{o['id']}")
-        if val and val != "0":
-            pid_s, _, ct = val.partition(":")
-            cur = sandbox.proc_ctime(int(pid_s))
-            if cur is None:
-                pass                                # já morreu (ex.: Job Object)
-            elif ct and int(ct) == cur:             # mesma identidade (pid + horário de criação): é o nosso executor
-                from .adapters import kill_pid_tree
-                kill_pid_tree(int(pid_s))
-                db.event("orphan_killed", o["id"], pid=int(pid_s))
-            else:                                   # PID reutilizado por outro processo: NÃO matar
-                db.event("orphan_pid_reused", o["id"], pid=int(pid_s))
-            db.set_ctl(f"pid:{o['id']}", "0")
-        db.cas("UPDATE tasks SET state='ready', lease_owner=NULL, lease_expires=0 WHERE id=? AND state='running'", (o["id"],))
-        db.event("recovered", o["id"], reason="lease expirada")
-    return [o["id"] for o in orphans]
+        ok, pid_val = _recover_one(db, o["id"], now)
+        if not ok:
+            continue
+        done.append(o["id"])
+        if pid_val and pid_val != "0":
+            _kill_orphan(db, o["id"], pid_val)       # efeito externo fora da transação; executor antigo é órfão
+    _repair_blocked_without_issue(db)
+    return done
 
 
 class Monitor:
