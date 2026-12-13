@@ -15,7 +15,7 @@
 | 12 Integração Time Sanguino | **não iniciada** (aguarda validação) |
 ## Lacunas conhecidas (obrigatórias)
 1. Ativar proteção de branch no GitHub e criar a branch `main` estável (ação de Lucas nas configurações do repositório).
-2. Testar PostgreSQL real (nenhum servidor/psycopg disponível no ambiente de construção).
+2. ~~Testar PostgreSQL real~~ — FEITO em 13/12: 223 testes OK em PostgreSQL 17 (`evidence/suite-pg17-20261213.txt`).
 3. Reversão automática de arquivos protegidos adulterados (hoje: reprova a tentativa).
 4. ~~Credenciais sem criptografia em repouso~~ — FEITO na v0.6 (DPAPI no Windows; fora do Windows ainda texto puro com permissão restrita).
 5. Flags reais dos CLIs claude/codex e DeepSeek a validar; custo real não é lido dos provedores.

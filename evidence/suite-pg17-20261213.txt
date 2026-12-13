@@ -1,0 +1,3 @@
+# Suíte completa em PostgreSQL 17 real (commit f6c7667, 13/12) - relato da sessão par; NÃO reproduzido nesta sessão
+MOTOR_DSN real, um schema por banco, processos filhos também em PostgreSQL.
+Ran 223 tests - OK, zero falhas.
