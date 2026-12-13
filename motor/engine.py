@@ -88,7 +88,7 @@ class Engine:
                 waiting = True
                 continue
             r = self._finalize(t) if t["state"] == "awaiting_push" else self._audit_stage(t, retry=True)
-            if r in ("auditoria-pendente", "publicacao-pendente", "commit-falhou", "auditoria-inconclusiva"):
+            if r in ("auditoria-pendente", "publicacao-pendente", "commit-falhou", "auditoria-inconclusiva", "dependencia-pendente"):
                 waiting = True          # depende de recurso externo: segue com as tarefas independentes
                 continue
             return r
@@ -522,6 +522,14 @@ class Engine:
 
     def _finalize(self, task):
         sha = ""
+        # ordem: nada é commitado/publicado/concluído antes de TODAS as dependências estarem 'done', por qualquer caminho
+        # (laço principal, run_task -> auditoria -> finalização, ou chamada direta). O trabalho aprovado fica retido.
+        pend = planner.pending_deps(self.db, task)
+        if pend:
+            if task["state"] != "awaiting_push":
+                self.db.cas("UPDATE tasks SET state='awaiting_push' WHERE id=? AND state<>'done'", (task["id"],))
+            self.db.event("publish_waiting_deps", task["id"], deps=pend)
+            return "dependencia-pendente"
         # pausa/emergência acionada durante teste/auditoria: nada é publicado; o trabalho aprovado fica em
         # 'awaiting_push' e é publicado quando Lucas liberar, sem refazer testes nem auditoria
         h = self.halted()
