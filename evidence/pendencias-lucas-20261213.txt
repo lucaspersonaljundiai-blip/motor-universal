@@ -1,0 +1,18 @@
+# Reverificacao das pendencias do Lucas (13/12, nesta sessao)
+claude-code C:\Users\Lucas\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\claude-code\2.1.346\11d3a543d98f\claude.exe -> 0 2.1.346 (Claude Code)
+codex C:\Users\Lucas\AppData\Local\OpenAI\Codex\bin\687af9035ca1144a\codex.exe -> 0 codex-cli 0.177.4
+approval (1, 'download', 'rejected:lucas-chat', 'Baixar binario nativo do Claude Code (reparar instalacao npm 2.1.337)')
+approval (2, 'credencial', 'rejected:lucas-chat', 'Login do Claude Code, instalacao do Codex e chave DeepSeek')
+approval (3, 'permissoes', 'rejected:lucas-chat', 'Aprovar politica de permissoes propostas (docs/permissions.proposed.json)')
+approval (4, 'seguranca', 'rejected:lucas-chat', "Motor modificado indevidamente: ['tests/test_isolation.py']")
+approval (5, 'seguranca', 'rejected:lucas-chat', "Motor modificado indevidamente: ['motor/db.py', 'tests/test_core.py']")
+approval (8, 'despesa', 'rejected:lucas-chat', 'limite de tempo da execução atingido')
+emergency ('0',)
+paused ('0',)
+evento (1796844430.1496444, 'emergencia_liberada', '{"por": "Lucas: autorizacao unica no chat apos release 0ea6a5ac00a5 validada e suite 156 OK; rollback disponivel em f087')
+evento (1796842414.3256032, 'emergencia_liberada', '{"por": "Lucas (autorizacao no chat apos suite 144 OK em f08705a; causa: integridade/arvore de trabalho corrigida em 0.6')
+(8, '[[1796831772.4215543, "criada"], [1796842545.0164025, "recorr\\u00eancia observada"]]')
+DEEPSEEK no ambiente: False
+## execucao real hoje (~/motor-e2e): tentativas ok: claude-code 2, codex 1; auditorias: codex 2 (reprovou), claude-code 1 (aprovou)
+## release
+{"release": "982478eeff00", "violacoes": []}
