@@ -11,7 +11,9 @@ Antes de carregar:
 ## Itens que o motor pode executar
 - Rodar a suíte completa em PostgreSQL e corrigir o que falhar (ocorrência 14). Exige um servidor de teste
   que não seja do NEXUS.
-- Ler o custo real informado pelos provedores, para o limite de gasto valer de verdade.
+- ~~Ler o custo real informado pelos provedores~~ — FEITO para o Claude Code (13/12). O Codex não informa valor em
+  dinheiro. Passa a valer depois de `py -m motor.cli detect` e da release. Na assinatura o valor é a estimativa do
+  CLI, não cobrança; uma chamada mínima marcou US$ 0,27, e o limite padrão é US$ 20 acumulados.
 - Criptografar credenciais fora do Windows sem dependência nova, ou registrar por que não é possível.
 - Isolamento de arquivos em nível de sistema operacional para o executor.
 - Painel: autenticação além do token local.

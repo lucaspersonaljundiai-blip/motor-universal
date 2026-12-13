@@ -115,6 +115,24 @@ def refreshed_path(exe):
     return max(hits, key=os.path.getmtime) if hits else None
 
 
+def read_cost(res):
+    """Saída `--output-format json` do Claude Code: extrai o custo informado pelo provedor e devolve só a resposta.
+    Saída em outro formato fica como está (custo 0: desconhecido, nunca inventado). Na assinatura, o valor é a
+    estimativa do próprio CLI, não uma cobrança."""
+    try:
+        data = json.loads((res.stdout or "").strip())
+        if data.get("type") != "result":
+            return res
+        cost = float(data.get("total_cost_usd") or 0)
+    except (ValueError, TypeError, AttributeError):
+        return res
+    answer = str(data.get("result") or "")
+    res.output = res.output.replace(res.stdout, answer + "\n")
+    res.stdout, res.cost = answer, cost if 0 <= cost < float("inf") else 0.0
+    res.ok = res.ok and not data.get("is_error")
+    return res
+
+
 class Adapter:
     name = "base"
     capabilities: dict = {}
@@ -154,8 +172,9 @@ class CommandAdapter(Adapter):
         base = self.audit_argv if (mode == "audit" and self.audit_argv) else self.argv
         exe = shutil.which(base[0]) or base[0]     # resolve .cmd/.exe no Windows (npm instala shims .cmd)
         argv = [exe, *base[1:]]
-        return run_monitored(argv, cwd, env or security.clean_env(), prompt, timeout, on_activity, should_stop,
-                             shell=exe.lower().endswith((".cmd", ".bat")), on_start=on_start)
+        res = run_monitored(argv, cwd, env or security.clean_env(), prompt, timeout, on_activity, should_stop,
+                            shell=exe.lower().endswith((".cmd", ".bat")), on_start=on_start)
+        return read_cost(res) if ("--output-format", "json") in zip(base, base[1:]) else res
 
 
 class DeepSeekAdapter(Adapter):
@@ -213,9 +232,11 @@ def detect_installed():
     out = []
     if cl:
         out.append({"name": "claude-code", "argv": [cl, "-p", "--permission-mode", "acceptEdits", "--no-session-persistence",
-                             "--allowedTools", "Read,Edit,Write,Glob,Grep", "--disallowedTools", "Bash,WebFetch,WebSearch"],
+                             "--allowedTools", "Read,Edit,Write,Glob,Grep", "--disallowedTools", "Bash,WebFetch,WebSearch",
+                             "--output-format", "json"],
                     "audit_argv": [cl, "-p", "--permission-mode", "plan", "--no-session-persistence",
-                                   "--allowedTools", "Read,Glob,Grep", "--disallowedTools", "Bash,Edit,Write,WebFetch,WebSearch"],
+                                   "--allowedTools", "Read,Glob,Grep", "--disallowedTools", "Bash,Edit,Write,WebFetch,WebSearch",
+                                   "--output-format", "json"],
                     "capabilities": {"code": True, "audit": True, "plan": True, "vendor": "anthropic", "tools": ["editar", "shell"],
                                      "permissions": ["workspace"], "limits": "login existente do CLI oficial"}})
     if cx:
