@@ -5,6 +5,7 @@ import json, os, shutil, subprocess, sys, threading, time, urllib.request, urlli
 from dataclasses import dataclass, field
 
 from . import credentials, sandbox, security
+import tomllib
 
 
 @dataclass
@@ -218,13 +219,27 @@ def default_registry():
     ]
 
 
+def codex_windows_sandbox():
+    """Só a opção de proteção do Windows da configuração pessoal do Codex ('elevated'/'unelevated'), ou ''. Sem ela o
+    Codex não consegue ler nem escrever no Windows quando a configuração pessoal é ignorada."""
+    home = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
+    try:
+        with open(os.path.join(home, "config.toml"), "rb") as fh:
+            value = tomllib.load(fh).get("windows", {}).get("sandbox")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return value if value in ("elevated", "unelevated") else ""
+
+
 def without_user_connectors(argv):
     """Os executores do motor não herdam conectores (servidores MCP) da configuração pessoal de quem usa o computador:
     dariam à tarefa acesso a serviços alheios ao motor. O login continua o mesmo; a configuração pessoal não muda."""
     program = os.path.splitext(os.path.basename(argv[0]))[0].lower()
     if program == "codex" and "exec" in argv and "--ignore-user-config" not in argv:
         i = argv.index("exec") + 1
-        return [*argv[:i], "--ignore-user-config", *argv[i:]]
+        keep = codex_windows_sandbox()
+        extra = ["-c", f'windows.sandbox="{keep}"'] if keep else []
+        return [*argv[:i], "--ignore-user-config", *extra, *argv[i:]]
     if program == "claude" and "--strict-mcp-config" not in argv:
         return [*argv, "--strict-mcp-config"]
     return list(argv)

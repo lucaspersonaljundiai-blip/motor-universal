@@ -1,2 +1,4 @@
 # Executores sem conectores pessoais (13/12)
 Antes: codex exec do motor iniciava o conector MCP do NEXUS. Controle real: sem a correcao o processo aparece; com --ignore-user-config nao aparece; codex e claude respondem OK. claude recebe --strict-mcp-config. Suite: 236 OK (copia limpa).
+
+Regressao de 28bda3e: ignorar a config tambem tirava windows.sandbox e o Codex nao lia arquivos (auditorias 15 e 16 de ATOMIC). Corrigido repassando so essa opcao. Prova real: controle nao le; corrigido le e escreve, sem conector. Suite: 237 OK.

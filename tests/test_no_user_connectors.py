@@ -1,4 +1,4 @@
-import unittest
+import os, tempfile, unittest
 from unittest import mock
 
 from motor import adapters
@@ -19,6 +19,16 @@ class NoUserConnectorsTests(unittest.TestCase):
             self.assertEqual(argv[1:3], ["exec", "--ignore-user-config"])
             self.assertIn(sandbox, argv)
         self.assertEqual(self.ran(["codex.cmd", "exec", "--ignore-user-config", "-"]).count("--ignore-user-config"), 1)
+
+    def test_codex_keeps_only_the_windows_sandbox_choice(self):
+        home = tempfile.mkdtemp()
+        with open(os.path.join(home, "config.toml"), "w", encoding="utf-8") as fh:
+            fh.write('[windows]\nsandbox = "elevated"\n[mcp_servers.alheio]\ncommand = "x"\n')
+        with mock.patch.dict(os.environ, {"CODEX_HOME": home}):
+            argv = self.ran(["codex.exe", "exec", "-"])
+        self.assertEqual(argv, ["codex.exe", "exec", "--ignore-user-config", "-c", 'windows.sandbox="elevated"', "-"])
+        with mock.patch.dict(os.environ, {"CODEX_HOME": tempfile.mkdtemp()}):
+            self.assertNotIn("-c", self.ran(["codex.exe", "exec", "-"]))
 
     def test_claude_never_loads_personal_mcp_servers(self):
         argv = self.ran(["C:/x/claude.exe", "-p", "--disallowedTools", "Bash"])
