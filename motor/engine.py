@@ -372,7 +372,9 @@ class Engine:
         notes = security.redact(res.output)
         if not res.ok and states.is_quota(notes):
             self._mark_unavailable(aud.name, notes.strip()[-200:])
-        first = next((l for l in notes.splitlines() if l.strip()), "").strip().upper()
+        # veredito só da resposta FINAL do auditor: a transcrição (stderr) pode ecoar arquivos e não decide nada
+        answer = notes if res.stdout is None else security.redact(res.stdout)
+        first = next((l for l in answer.splitlines() if l.strip()), "").strip().upper()
         tampered = security.tree_hash(self.workdir) != h0
         if not res.ok or tampered:
             verdict = "inconclusivo"
@@ -381,6 +383,8 @@ class Engine:
             verdict = "aprovado"
         else:
             verdict = "reprovado"
+        if verdict != "inconclusivo":
+            notes = answer[:3000]                  # justificativas completas, sem o ruído da transcrição
         self.db.insert("audits", task_id=task["id"], auditor=aud.name, verdict=verdict, notes=notes[-3000:], ts=time.time())
         if verdict == "aprovado":
             self.db.update("tasks", task["id"], state="awaiting_push")
@@ -388,7 +392,14 @@ class Engine:
         if verdict == "reprovado":
             issues.open_issue(self.db, "ERRO", f"Auditoria reprovou {task['key']}: {notes[:300]}", "alta", task["id"],
                               fingerprint=f"aud-{task['id']}-{fingerprint(notes)}")
-            cp = json.loads(task["checkpoint"]); cp.update(output=notes[-1500:], problems=["auditoria reprovada"])
+            cp = json.loads(task["checkpoint"]); cp.update(output=notes[:1500], problems=["auditoria reprovada"])
+            n = self.db.one("SELECT COUNT(*) n FROM attempts WHERE task_id=?", (task["id"],))["n"]
+            if n >= self.budget.limits["max_attempts_per_task"]:     # reprovação também respeita o limite
+                self.db.update("tasks", task["id"], state="blocked", checkpoint=cp)
+                issues.request_human(self.db, "bloqueio", f"Tarefa {task['key']} bloqueada após {n} tentativas",
+                                     "liberar novas tentativas amplia o consumo", task["id"])
+                self._invalidate_dependents(task, "auditoria reprovou a dependência")
+                return "bloqueada"
             self.db.update("tasks", task["id"], state="ready", checkpoint=cp)       # passo 13: corrigir reprovações
             self._invalidate_dependents(task, "auditoria reprovou a dependência")
             return "auditoria-reprovada"

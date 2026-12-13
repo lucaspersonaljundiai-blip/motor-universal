@@ -15,6 +15,7 @@ class Result:
     seconds: float = 0.0
     killed: str = ""          # "", "timeout", "cancel", "stall"
     returncode: int | None = None
+    stdout: str | None = None   # só a resposta final (stdout); output junta stdout e stderr (transcrição/avisos)
 
 
 def kill_tree(proc):
@@ -49,7 +50,7 @@ def run_monitored(argv, cwd, env, stdin_text=None, timeout=600, on_activity=None
     t0 = time.time()
     try:
         proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", shell=shell)
+                                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", shell=shell)
     except (OSError, ValueError) as e:
         return Result(False, f"falha ao iniciar: {e}", seconds=0, returncode=None)
     job = sandbox.JobObject(ISOLATE["max_processes"], ISOLATE["max_memory_mb"]) if ISOLATE.get("enabled") else None
@@ -58,13 +59,18 @@ def run_monitored(argv, cwd, env, stdin_text=None, timeout=600, on_activity=None
     if on_start:
         on_start(proc.pid)
     chunks: list[str] = []
+    final: list[str] = []
 
-    def pump():
-        for line in proc.stdout:
+    def pump(stream, keep):
+        for line in stream:
             chunks.append(line)
+            if keep is not None:
+                keep.append(line)
             if on_activity:
                 on_activity("output", line)
-    th = threading.Thread(target=pump, daemon=True); th.start()
+    ths = [threading.Thread(target=pump, args=a, daemon=True) for a in ((proc.stdout, final), (proc.stderr, None))]
+    for th in ths:
+        th.start()
     try:
         if stdin_text is not None:
             proc.stdin.write(stdin_text)
@@ -86,11 +92,12 @@ def run_monitored(argv, cwd, env, stdin_text=None, timeout=600, on_activity=None
         proc.wait(timeout=10)
     except Exception:
         pass
-    th.join(timeout=5)
+    for th in ths:
+        th.join(timeout=5)
     if job is not None:
         job.close()                 # derruba qualquer processo em segundo plano que o executor tenha deixado
     out = "".join(chunks)
-    return Result(proc.returncode == 0 and not killed, out, seconds=time.time() - t0, killed=killed, returncode=proc.returncode)
+    return Result(proc.returncode == 0 and not killed, out, seconds=time.time() - t0, killed=killed, returncode=proc.returncode, stdout="".join(final))
 
 
 class Adapter:
