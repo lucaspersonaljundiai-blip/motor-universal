@@ -1,4 +1,5 @@
 import os, subprocess, sys, tempfile, time, unittest
+from unittest import mock
 
 from motor import guard
 from motor.db import Db
@@ -80,6 +81,44 @@ class GuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PostgresHaltTests(unittest.TestCase):
+    """Com MOTOR_DSN não existe arquivo SQLite: a guarda precisa consultar o banco e falhar fechada."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(); self.g = mk(self.tmp)
+        self.addCleanup(lambda: self.g.stop_daemon("teste"))
+        self.server = os.path.join(self.tmp, "servidor.db")          # faz o papel do servidor PostgreSQL
+        for p in (mock.patch.dict(os.environ, {"MOTOR_DSN": "postgresql://teste"}),
+                  mock.patch.object(guard, "Db", lambda path: self.open_server())):
+            p.start(); self.addCleanup(p.stop)
+
+    def open_server(self):
+        with mock.patch.dict(os.environ, {"MOTOR_DSN": ""}):
+            return Db(self.server)
+
+    def ctl(self, key, value):
+        db = self.open_server(); db.set_ctl(key, value); db.close()
+
+    def test_pause_and_emergency_are_read_without_local_file(self):
+        self.assertFalse(os.path.exists(self.g.db_path))
+        self.ctl("paused", "1")
+        self.assertEqual(self.g.run_once(), "pausado"); self.assertIsNone(self.g.proc)
+        self.ctl("paused", "0"); self.ctl("emergency", "1")
+        self.assertEqual(self.g.run_once(), "emergencia"); self.assertIsNone(self.g.proc)
+
+    def test_unreachable_database_never_starts_or_recovers_and_does_not_log_the_dsn(self):
+        def down(path):
+            raise OSError("detalhe-privado-do-servidor")
+        with mock.patch.object(guard, "Db", down):
+            self.assertEqual(self.g.run_once(), "banco_inacessivel"); self.assertIsNone(self.g.proc)
+        log = open(self.g.log_path).read()
+        self.assertIn("controle_ilegivel erro=OSError", log); self.assertNotIn("detalhe-privado", log)
+        self.assertEqual(self.g.run_once(), "iniciado")               # banco de volta: retoma sozinho
+        subprocess.run(["taskkill", "/PID", str(self.g.proc.pid), "/F"], capture_output=True); self.g.proc.wait(timeout=10)
+        with mock.patch.object(guard, "Db", down):
+            self.assertEqual(self.g.run_once(), "banco_inacessivel"); self.assertIsNone(self.g.proc)
 
 
 class TaskDefinition(unittest.TestCase):

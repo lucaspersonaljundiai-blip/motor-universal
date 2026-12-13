@@ -1,0 +1,7 @@
+# Guarda com PostgreSQL ignorava pausa/emergência (13/12)
+## Relato da sessão par (PostgreSQL 17 real, commit eed0957; NÃO reproduzido nesta sessão)
+test_autonomy, test_guard e test_authz: 43 testes, 2 falhas, ambas em test_guard (pausa ignorada: 'iniciado'/'recuperado' em vez de 'pausado').
+test_autonomy passou inteiro; colunas double precision.
+## Correção local
+motor/guard.py human_halt: com MOTOR_DSN consulta sempre o banco; banco ilegível => 'banco_inacessivel', não inicia nem recupera.
+Testes novos (PostgresHaltTests) simulam o servidor; sem a correção do próprio dublê eles reprovaram. Suíte completa: 218 testes OK (SQLite).

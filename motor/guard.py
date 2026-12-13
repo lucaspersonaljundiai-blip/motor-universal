@@ -82,16 +82,23 @@ class Guard:
 
     # ---- controle humano (somente leitura)
     def human_halt(self):
-        if not os.path.exists(self.db_path):
+        dsn = os.environ.get("MOTOR_DSN")        # PostgreSQL: não há arquivo local; o controle está no servidor
+        if not dsn and not os.path.exists(self.db_path):
             return None
-        db = Db(self.db_path)
+        db = None
         try:
+            db = Db(self.db_path)
             if db.get_ctl("emergency") == "1":
                 return "emergencia"
             if db.get_ctl("paused") == "1":
                 return "pausado"
+        except Exception as e:
+            # sem ler o controle humano não se inicia nada (falha fechada); só o tipo do erro vai ao log (DSN é segredo)
+            self.log("controle_ilegivel", erro=type(e).__name__)
+            return "banco_inacessivel"
         finally:
-            db.close()
+            if db is not None:
+                db.close()
         return None
 
     # ---- daemon
@@ -157,7 +164,7 @@ class Guard:
         self.log("daemon_iniciado", reason=reason, pid=self.proc.pid, release=self.release_id or "arvore")
 
     def run_once(self):
-        """Uma verificação. Retorna: 'ok' | 'iniciado' | 'recuperado' | 'pausado' | 'emergencia'."""
+        """Uma verificação. Retorna: 'ok' | 'iniciado' | 'recuperado' | 'pausado' | 'emergencia' | 'banco_inacessivel'."""
         if self.running():
             now_rel = release.current(self.state)[0]
             if now_rel and now_rel != self.release_id:        # nova versão publicada: troca explícita e rastreável
