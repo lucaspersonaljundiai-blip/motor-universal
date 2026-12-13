@@ -353,6 +353,7 @@ class Engine:
             return self._on_failure(task, problems, fp, ws_hash, prev_hash, last_fail)
         # testes passaram: registrar evidência e ir para auditoria independente
         ev = self._evidence(task["id"], "testes", test_out)
+        self.db.set_ctl(f"tested:{task['id']}", json.dumps(self._task_hashes(task["id"])))   # conteúdo exato que foi testado
         self.db.update("tasks", task["id"], executor=ex.name)
         watchdog.release(self.db, task["id"], self.owner, "awaiting_audit")
         return self._audit_stage(self.db.one("SELECT * FROM tasks WHERE id=?", (task["id"],)))
@@ -520,6 +521,18 @@ class Engine:
         self.db.event("authz_missing", task["id"], op=op, repo=repo, branch=br)
         return False
 
+    def _task_hashes(self, tid):
+        own = json.loads(self.db.get_ctl(f"files:{tid}") or "[]")
+        return {p: security.hash_file(os.path.join(self.workdir, p)) for p in sorted(own)}
+
+    def _content_changed(self, task):
+        """Arquivos da tarefa diferentes do que foi testado/auditado (ou sem registro: falha fechada)."""
+        raw = self.db.get_ctl(f"tested:{task['id']}")
+        if not raw:
+            return ["(sem registro do conteúdo testado)"]
+        tested, now = json.loads(raw), self._task_hashes(task["id"])
+        return sorted(k for k in set(tested) | set(now) if tested.get(k) != now.get(k))
+
     def _finalize(self, task):
         sha = ""
         # ordem: nada é commitado/publicado/concluído antes de TODAS as dependências estarem 'done', por qualquer caminho
@@ -539,6 +552,15 @@ class Engine:
         if self.cfg["use_vcs"]:
             if not (self._authorized("commit", task) and self._authorized("push", task)):
                 return "publicacao-pendente"        # aguarda aprovação humana do pacote; tarefas independentes seguem
+            changed = self._content_changed(task) if self.cfg.get("sandbox_copy", True) else []
+            if changed:                             # só se publica o que foi testado e auditado: refaz testes + auditoria
+                issues.open_issue(self.db, "ERRO", f"Conteúdo de {task['key']} mudou após aprovação: {changed}"[:500], "alta",
+                                  task["id"], fingerprint=f"changed-{task['id']}",
+                                  criteria="Conteúdo publicado idêntico ao testado e auditado.")
+                self.db.set_ctl(f"tested:{task['id']}", "")
+                self.db.cas("UPDATE tasks SET state='ready' WHERE id=? AND state<>'done'", (task["id"],))
+                self.db.event("publish_content_changed", task["id"], arquivos=changed)
+                return "conteudo-alterado"
             try:
                 vcs.ensure_work_branch(self.workdir, self.cfg["branch"])
                 own = json.loads(self.db.get_ctl(f"files:{task['id']}") or "[]")

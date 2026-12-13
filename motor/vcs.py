@@ -34,17 +34,22 @@ def commit(repo, message, paths=None):
         raise VcsError("commit direto na branch principal é proibido")
     if paths is None:
         git(repo, "add", "-A")
+        staged = git(repo, "diff", "--cached", "--name-only").splitlines()
     elif paths:                     # lista vazia: a tarefa não mudou nada, não arrasta arquivo alheio
-        git(repo, "add", *paths)
-    staged = git(repo, "diff", "--cached", "--name-only").splitlines()
+        git(repo, "add", "--", *paths)
+        # só os arquivos da tarefa: o que mais estiver no índice fica lá, intocado e fora do commit
+        staged = git(repo, "diff", "--cached", "--name-only", "--", *paths).splitlines()
+    else:
+        staged = []
     if not staged:
         return git(repo, "rev-parse", "HEAD") if has_commits(repo) else None
     import os
     hits = security.scan_tree(repo, only=[os.path.join(repo, p) for p in staged if os.path.isfile(os.path.join(repo, p))])
     if hits:
-        git(repo, "reset", "-q", check=False)
+        git(repo, "reset", "-q", "--", *(staged if paths is not None else []), check=False)
         raise VcsError(f"segredo detectado em {sorted({h[0] for h in hits})}; commit abortado")
-    git(repo, "-c", "user.name=motor-universal", "-c", "user.email=motor@localhost", "commit", "-q", "-m", message)
+    only = ["--only", "--", *staged] if paths is not None else []
+    git(repo, "-c", "user.name=motor-universal", "-c", "user.email=motor@localhost", "commit", "-q", "-m", message, *only)
     return git(repo, "rev-parse", "HEAD")
 
 
