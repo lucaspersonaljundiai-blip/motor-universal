@@ -3,7 +3,7 @@
 e atualizar o motor passa a ser um ato explícito e rastreável (commit -> release -> guarda reinicia o daemon).
 Só conteúdo COMMITADO (e portanto já varrido contra segredos) entra na release."""
 from __future__ import annotations
-import hashlib, io, json, os, subprocess, zipfile
+import hashlib, io, json, os, subprocess, tempfile, zipfile
 
 
 class ReleaseError(Exception):
@@ -84,9 +84,23 @@ def _read(state_dir, name):
 
 
 def _write(state_dir, name, val):
-    os.makedirs(os.path.join(state_dir, "releases"), exist_ok=True)
-    with open(os.path.join(state_dir, "releases", name), "w", encoding="utf-8") as fh:
-        fh.write(val)
+    """Gravação atômica: escreve num temporário na mesma pasta e troca com os.replace. Se algo falhar, o
+    arquivo anterior fica intacto, o temporário é removido e o erro é propagado."""
+    base = os.path.join(state_dir, "releases")
+    os.makedirs(base, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="." + name + ".", suffix=".tmp", dir=base)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(val)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, os.path.join(base, name))
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def is_bad(state_dir, short):
