@@ -24,9 +24,16 @@ def open_issue(db, kind, descr, severity="media", task_id=None, owner=None, crit
 
 
 def note(db, issue_id, text):
-    r = db.one("SELECT history FROM issues WHERE id=?", (issue_id,))
-    h = json.loads(r["history"]); h.append([time.time(), text])
-    db.update("issues", issue_id, history=h, updated=time.time())
+    """Acrescenta ao histórico num único UPDATE atômico (sem ler-modificar-gravar no cliente):
+    processos concorrentes nunca sobrescrevem anotações uns dos outros."""
+    now = time.time()
+    if db.pg:
+        q = ("UPDATE issues SET history=(COALESCE(history,'[]')::jsonb || "
+             "jsonb_build_array(jsonb_build_array(?::double precision, ?::text)))::text, updated=? WHERE id=?")
+    else:
+        q = "UPDATE issues SET history=json_insert(COALESCE(history,'[]'),'$[#]',json_array(?,?)), updated=? WHERE id=?"
+    if not db.cas(q, (now, str(text), now, issue_id)):
+        raise ValueError(f"ocorrência {issue_id} inexistente")
 
 
 def set_state(db, issue_id, state, text=""):
