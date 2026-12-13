@@ -75,10 +75,14 @@ def _MARK_OK(descr):
 
 def approve(db, approval_id, by="lucas"):
     """Somente ação humana (CLI/painel autenticado) chama isto; o motor nunca aprova pedidos próprios."""
-    db.exec("UPDATE approvals SET state=? WHERE id=? AND state='pending'", (f"approved:{by}", approval_id))
+    # Só concede/fecha se ESTA chamada mudou o pedido de pendente para aprovado (CAS atômico).
+    # Pedido rejeitado, inexistente ou já decidido não concede nada.
+    if not db.cas("UPDATE approvals SET state=? WHERE id=? AND state='pending'", (f"approved:{by}", approval_id)):
+        return
     ap = db.one("SELECT kind,descr,state FROM approvals WHERE id=?", (approval_id,))
-    if ap and ap["state"] == f"approved:{by}":
-        close_human_issue(db, approval_id)
+    if not ap:
+        return
+    close_human_issue(db, approval_id)
     from . import authz      # aprovação humana vira autorização lembrada (escopo exato, auditada em events)
     if ap and ap["kind"] == authz.BUNDLE_KIND and _MARK_OK(ap["descr"]):
         authz.grant_from_approval(db, ap["descr"], by, f"pedido#{approval_id}")
