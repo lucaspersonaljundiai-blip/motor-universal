@@ -3,6 +3,7 @@ ATENÇÃO: os 'agentes' aqui são scripts (dublês). Provam o mecanismo do motor
 NÃO substituem a prova com Claude/Codex/DeepSeek reais, que segue pendente (ver ROADMAP)."""
 import json, os, subprocess, sys, time, unittest
 
+from motor import sandbox
 from motor.db import Db
 from tests.helpers import Env, PY
 
@@ -12,7 +13,10 @@ SLOW = ("import sys,os,time\nm=sys.argv[1]\n"
         "open('out.txt','w').write('ok'); print('feito',flush=True)\n")
 
 
-def alive(pid):
+def alive(pid, born=None):
+    """born = instante de criação: o Windows reutiliza PIDs, e outro processo com o mesmo número não é o órfão."""
+    if born and sandbox.proc_ctime(pid) != born:
+        return False
     r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
     return str(pid) in r.stdout
 
@@ -48,18 +52,20 @@ class AutonomyTests(unittest.TestCase):
             t = db.one("SELECT state, lease_owner FROM tasks WHERE key='T1'")
             pid = db.get_ctl("pid:1")
             if t["state"] == "running" and pid and pid != "0":
-                orphan, owner = int(pid.split(":")[0]), t["lease_owner"]; break
+                orphan, owner = int(pid.split(":")[0]), t["lease_owner"]
+                born = sandbox.proc_ctime(orphan); break
             time.sleep(0.3)
         self.assertIsNotNone(orphan, "execução não iniciou")
         engine_pid = int(owner.rsplit(":", 2)[1])
-        self.assertTrue(alive(orphan))
+        self.assertTrue(born, "sem identidade do processo")
+        self.assertTrue(alive(orphan, born))
         # MORTE BRUSCA do motor (sem /T): o executor filho fica órfão e vivo
         subprocess.run(["taskkill", "/PID", str(engine_pid), "/F"], capture_output=True)
         time.sleep(1.5)
         if job:
-            self.assertFalse(alive(orphan), "Job Object: o executor deve morrer junto com o motor")
+            self.assertFalse(alive(orphan, born), "Job Object: o executor deve morrer junto com o motor")
         else:
-            self.assertTrue(alive(orphan), "sem Job Object o executor fica órfão")
+            self.assertTrue(alive(orphan, born), "sem Job Object o executor fica órfão")
         # nenhum comando humano daqui em diante: só espera
         deadline = time.time() + 150
         while time.time() < deadline and db.one("SELECT state FROM tasks WHERE key='T1'")["state"] != "done":
@@ -69,7 +75,7 @@ class AutonomyTests(unittest.TestCase):
         self.assertTrue(db.rows("SELECT * FROM events WHERE kind='recovered'"))
         if not job:
             self.assertTrue(db.rows("SELECT * FROM events WHERE kind='orphan_killed'"))
-        self.assertFalse(alive(orphan), "nenhum executor órfão pode sobrar")
+        self.assertFalse(alive(orphan, born), "nenhum executor órfão pode sobrar")
         self.assertEqual(db.get_ctl("paused"), None)                  # ninguém pausou/retomou manualmente
         self.assertEqual(db.one("SELECT verdict FROM audits")["verdict"], "aprovado")
         self.assertEqual(sup.wait(timeout=60), 0)
