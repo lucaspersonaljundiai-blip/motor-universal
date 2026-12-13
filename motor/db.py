@@ -5,7 +5,7 @@ ativado por MOTOR_DSN). O SQL é mantido portátil; "?" é traduzido para "%s".
 Todas as mutações importantes são transações atômicas (compare-and-set).
 """
 from __future__ import annotations
-import json, os, sqlite3, threading, time
+import json, os, re, sqlite3, threading, time
 from contextlib import contextmanager
 
 SCHEMA = [
@@ -37,6 +37,10 @@ SCHEMA = [
 ]
 
 
+OUR_TABLES = {"missions", "requirements", "tasks", "issues", "attempts", "evidence", "audits", "events", "control",
+              "approvals", "usage", "authorizations"}
+
+
 class Db:
     def __init__(self, path: str | None = None, dsn: str | None = None):
         self.dsn = dsn or os.environ.get("MOTOR_DSN")
@@ -57,16 +61,24 @@ class Db:
             self.conn.execute("PRAGMA busy_timeout=30000")
             ai = "AUTOINCREMENT"
         for s in SCHEMA:
-            s = s.format(ai=ai)
-            if self.pg:
-                s = s.replace("REAL", "DOUBLE PRECISION")
-            self.exec(s)
+            self.exec(s.format(ai=ai))
+        if self.pg:
+            self._widen_real_columns()
+
+    def _widen_real_columns(self):
+        """Bancos PostgreSQL criados antes da correção: REAL (float4) arredonda horários em ~128 s."""
+        for r in self.rows("SELECT table_name, column_name FROM information_schema.columns "
+                           "WHERE table_schema=current_schema() AND data_type='real'"):
+            if r["table_name"] in OUR_TABLES:
+                self.exec(f"ALTER TABLE {r['table_name']} ALTER COLUMN {r['column_name']} TYPE DOUBLE PRECISION")
 
     def _sql(self, q):
         """Traduz para o dialeto do driver. No PostgreSQL (psycopg): '%' literal vira '%%' e '?' vira '%s',
         mas só FORA de literais entre aspas simples."""
         if not self.pg:
             return q
+        if q.lstrip().upper().startswith("CREATE TABLE"):      # vale para qualquer módulo, não só o SCHEMA
+            q = re.sub(r"\bREAL\b", "DOUBLE PRECISION", q)
         out, inq, i = [], False, 0
         while i < len(q):
             c = q[i]

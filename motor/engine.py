@@ -86,6 +86,7 @@ class Engine:
                 waiting = True          # depende de recurso externo: segue com as tarefas independentes
                 continue
             return r
+        self._diagnose(m)
         ready = planner.ready_tasks(self.db, m["id"], self.cfg.get("provisional", True))
         if not ready and waiting:
             return "pendente-externo"
@@ -119,6 +120,58 @@ class Engine:
                 self.db.cas("UPDATE tasks SET state='ready' WHERE id=? AND state='blocked_human'", (t["id"],))
                 self.db.set_ctl(f"human:{t['id']}", ""); self.db.event("human_unblocked", t["id"])
 
+    # ---------- diagnóstico de travamento ----------
+    def _attempts_in_cycle(self, task_id):
+        base = int(self.db.get_ctl(f"ciclo:{task_id}") or 0)      # avança somente por aprovação humana
+        return self.db.one("SELECT COUNT(*) n FROM attempts WHERE task_id=? AND id>?", (task_id, base))["n"]
+
+    def _rejections(self, task_id):
+        return self.db.one("SELECT COUNT(*) n FROM audits WHERE task_id=? AND verdict='reprovado'", (task_id,))["n"]
+
+    def _cause(self, task):
+        if self.db.one("SELECT id FROM issues WHERE fingerprint=?", (f"rejeitado-{task['id']}",)):
+            return "Lucas rejeitou um pedido desta tarefa"
+        rej = self._rejections(task["id"])
+        last = self.db.one("SELECT detail FROM attempts WHERE task_id=? ORDER BY id DESC LIMIT 1", (task["id"],))
+        detail = (last or {}).get("detail") or ""
+        if "permiss" in detail and "alterada" in detail:
+            return "uma proteção foi acionada: a configuração de permissões de um executor mudou durante o trabalho"
+        if rej:
+            return f"o auditor reprovou o trabalho {rej} vez(es) e o limite de tentativas acabou"
+        if "testes reprovados" in detail:
+            return "os testes continuam falhando e o limite de tentativas acabou"
+        return "o limite de tentativas acabou"
+
+    def _diagnose(self, mission):
+        """Diz por que há tarefa parada e, se só Lucas resolve, abre UMA pendência simples por situação.
+        Não aprova nada, não amplia limite e não muda proteção: só o pedido aprovado por Lucas libera novo ciclo."""
+        tasks = self.db.rows("SELECT * FROM tasks WHERE mission_id=?", (mission["id"],))
+        blocked = sorted((t for t in tasks if t["state"] == "blocked"), key=lambda t: t["key"])
+        keys = {t["key"] for t in blocked}
+        stuck = sorted(t["key"] for t in tasks if t["state"] != "done" and keys & set(json.loads(t["deps"] or "[]")))
+        lines = [f"{t['key']}: {self._cause(t)}" for t in blocked]
+        for t in tasks:
+            if t["state"] == "awaiting_audit" and not self.pick_auditor(t):
+                lines.append(f"{t['key']}: esperando um auditor disponível (cota ou programa ausente); o motor volta sozinho")
+        self.db.set_ctl("diagnostico", "; ".join(lines))
+        for t in blocked:
+            key = f"bloqueio:{t['id']}"
+            aid = self.db.get_ctl(key)
+            a = self.db.one("SELECT state FROM approvals WHERE id=?", (int(aid),)) if aid else None
+            if a and a["state"].startswith("approved"):
+                last = self.db.one("SELECT COALESCE(MAX(id),0) n FROM attempts WHERE task_id=?", (t["id"],))["n"]
+                self.db.set_ctl(f"ciclo:{t['id']}", str(last)); self.db.set_ctl(key, "")
+                self.db.update("tasks", t["id"], state="ready")
+                self.db.event("human_unblocked", t["id"], pedido=int(aid))
+                continue
+            if not a:
+                dep = f" Também esperam por ela: {', '.join(stuck)}." if stuck else ""
+                new = issues.request_human(self.db, "bloqueio",
+                                           f"A tarefa {t['key']} parou: {self._cause(t)}.{dep} Aprovar libera um novo ciclo de tentativas "
+                                           f"(pedido {self.db.get_ctl('ciclo:%s' % t['id']) or 0})",
+                                           "novas tentativas gastam mais cota: só Lucas libera", t["id"])
+                self.db.set_ctl(key, str(new))
+
     # ---------- execução ----------
     def _instructions(self):
         parts = []
@@ -149,6 +202,8 @@ class Engine:
         if not cands:
             return None
         hint = spec.get("executor")
+        if task.get("executor") and self._rejections(task["id"]) >= 2:      # reprovado duas vezes: tenta outro agente
+            fails[task["executor"]] = fails.get(task["executor"], 0) + 1
         cands.sort(key=lambda a: (fails.get(a.name, 0), a.name != hint, a.name))
         return cands[0]
 
@@ -171,7 +226,7 @@ class Engine:
         repeats = 0
         if last_fail:
             repeats = sum(1 for a in last_fail if a["fingerprint"] == last_fail[-1]["fingerprint"])
-        strategy = min(repeats, len(STRATEGIES) - 1)
+        strategy = min(max(repeats, self._rejections(task["id"])), len(STRATEGIES) - 1)   # reprovação também muda a estratégia
         cp = json.loads(task["checkpoint"])
         prompt = self._prompt(task, spec, cp, strategy)
         prot_globs = spec.get("protected", self.cfg["protected_globs"])
@@ -327,10 +382,9 @@ class Engine:
         iid = issues.open_issue(self.db, kind, f"Tarefa {task['key']}: {'; '.join(problems)}"[:500], "alta", task["id"],
                                 fingerprint=f"{task['id']}-{fp}")
         issues.set_state(self.db, iid, "in_progress", "tentando nova estratégia")
-        n = self.db.one("SELECT COUNT(*) n FROM attempts WHERE task_id=?", (task["id"],))["n"]
+        n = self._attempts_in_cycle(task["id"])
         if n >= self.budget.limits["max_attempts_per_task"]:
             issues.set_state(self.db, iid, "blocked", f"{n} tentativas esgotadas; requer decisão")
-            self.db.insert("approvals", kind="bloqueio", descr=f"Tarefa {task['key']} bloqueada após {n} tentativas", ts=time.time())
             watchdog.release(self.db, task["id"], self.owner, "blocked")
             return "bloqueada"        # outras tarefas independentes continuam
         watchdog.release(self.db, task["id"], self.owner, "ready")
@@ -393,11 +447,9 @@ class Engine:
             issues.open_issue(self.db, "ERRO", f"Auditoria reprovou {task['key']}: {notes[:300]}", "alta", task["id"],
                               fingerprint=f"aud-{task['id']}-{fingerprint(notes)}")
             cp = json.loads(task["checkpoint"]); cp.update(output=notes[:1500], problems=["auditoria reprovada"])
-            n = self.db.one("SELECT COUNT(*) n FROM attempts WHERE task_id=?", (task["id"],))["n"]
+            n = self._attempts_in_cycle(task["id"])
             if n >= self.budget.limits["max_attempts_per_task"]:     # reprovação também respeita o limite
                 self.db.update("tasks", task["id"], state="blocked", checkpoint=cp)
-                issues.request_human(self.db, "bloqueio", f"Tarefa {task['key']} bloqueada após {n} tentativas",
-                                     "liberar novas tentativas amplia o consumo", task["id"])
                 self._invalidate_dependents(task, "auditoria reprovou a dependência")
                 return "bloqueada"
             self.db.update("tasks", task["id"], state="ready", checkpoint=cp)       # passo 13: corrigir reprovações

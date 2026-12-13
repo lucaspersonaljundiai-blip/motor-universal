@@ -33,6 +33,7 @@ def snapshot(db, registry=None, budget=None):
         "servicos": {n: a.describe() for n, a in (registry or {}).items()},
         "autorizacoes_pendentes": db.rows("SELECT id,kind,descr FROM approvals WHERE state='pending'"),
         "autorizacoes_vigentes": _vigentes(db),
+        "diagnostico": db.get_ctl("diagnostico") or "",
         "pausado": db.get_ctl("paused") == "1", "emergencia": db.get_ctl("emergency") == "1",
     }
 
