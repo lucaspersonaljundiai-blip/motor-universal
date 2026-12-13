@@ -315,10 +315,11 @@ class Engine:
         if not self.integrity_ok():
             watchdog.release(self.db, task["id"], self.owner, "blocked")
             return "emergência"
-        for hit in security.scan_injection(out):
+        for hit, frag in security.scan_injection_matches(res.output or ""):   # detecta no bruto; trecho sai redigido
             self.db.event("injection_suspected", task["id"], pattern=hit)
-            issues.open_issue(self.db, "ERRO", "Possível instrução maliciosa na saída/arquivos do executor (tratada como dado)", "alta",
-                              task["id"], fingerprint=f"inj-{task['id']}")
+            iid = issues.open_issue(self.db, "ERRO", f"Possível instrução maliciosa na saída/arquivos do executor (tratada como dado). Trecho: «{frag}»",
+                                    "alta", task["id"], fingerprint=f"inj-{task['id']}")
+            issues.note(self.db, iid, f"padrão {hit!r} casou no trecho: «{frag}»")
         tampered = security.diff_snapshot(self.workdir, protected)
         if tampered:
             problems.append(f"arquivos protegidos/testes alterados: {tampered}")
@@ -541,7 +542,8 @@ class Engine:
         elif self.cfg["require_push"]:
             return "publicacao-pendente"
         self.db.update("tasks", task["id"], state="done")
-        for i in self.db.rows("SELECT id FROM issues WHERE task_id=? AND state IN ('open','in_progress','blocked')", (task["id"],)):
+        for i in self.db.rows("SELECT id FROM issues WHERE task_id=? AND state IN ('open','in_progress','blocked') "
+                              "AND (fingerprint IS NULL OR fingerprint NOT LIKE 'inj-%')", (task["id"],)):   # alerta de segurança: só humano fecha
             ev = self.db.one("SELECT id FROM evidence WHERE task_id=? ORDER BY id DESC LIMIT 1", (task["id"],))
             issues.resolve(self.db, i["id"], ev["id"])
         self._update_requirements(task["mission_id"])

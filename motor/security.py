@@ -35,6 +35,24 @@ def scan_injection(text: str):
     return [rx.pattern for rx in INJECTION_PATTERNS if rx.search(text)]
 
 
+def scan_injection_matches(text: str, context=40, limit=200):
+    """[(padrão, trecho)] — trecho curto em volta do casamento, sem segredos e numa linha só."""
+    # Detecção no texto original (padrões intactos); o trecho vem SEMPRE do texto já redigido por inteiro,
+    # para que a janela nunca comece no meio de um segredo cujo cabeçalho ficou fora dela.
+    hits, safe = [], redact(text)
+    for rx in INJECTION_PATTERNS:
+        if not rx.search(text):
+            continue
+        m = rx.search(safe)
+        if m:
+            frag = safe[max(0, m.start() - context):m.end() + context]
+        else:
+            frag = "[trecho omitido: casamento dentro de material sensível]"
+        frag = _BLOB.sub("[REDACTED]", " ".join(frag.split()))
+        hits.append((rx.pattern, frag[:limit]))
+    return hits
+
+
 def iter_files(root):
     for d, dirs, files in os.walk(root):
         dirs[:] = [x for x in dirs if x not in SKIP_DIRS]
@@ -159,10 +177,17 @@ def clean_env(extra=None):
     return env
 
 
+# Bloco de chave privada inteiro (cabeçalho + corpo + rodapé); sem rodapé, até o fim do texto.
+_PEM_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)", re.S)
+# Sequência longa tipo base64/hex (corpo de chave, token desconhecido) — só para trechos exibidos.
+_BLOB = re.compile(r"[A-Za-z0-9+/=_\-]{32,}")
+
+
 def redact(text, secrets=()):
     for s in secrets:
         if s and len(s) >= 6:
             text = text.replace(s, "[REDACTED]")
+    text = _PEM_BLOCK.sub("[REDACTED]", text)
     for _, rx in SECRET_PATTERNS:
         text = rx.sub("[REDACTED]", text)
     return text
