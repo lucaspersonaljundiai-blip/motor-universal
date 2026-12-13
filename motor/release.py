@@ -115,6 +115,23 @@ def rollback(state_dir, why=""):
     return current(state_dir)
 
 
+def list_releases(state_dir):
+    """Releases em <state_dir>/releases (só pastas de sha12), ordenadas por sha, com flags current/previous/bad/ok."""
+    base = os.path.join(state_dir, "releases")
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return []
+    cur, prev = _read(state_dir, "CURRENT"), _read(state_dir, "PREVIOUS")
+    out = []
+    for n in sorted(names):
+        if len(n) != 12 or any(c not in "0123456789abcdef" for c in n) or not os.path.isdir(os.path.join(base, n)):
+            continue
+        out.append({"sha": n, "current": n == cur, "previous": n == prev,
+                    "bad": is_bad(state_dir, n), "ok": not verify(state_dir, n)})
+    return out
+
+
 def create(repo, state_dir):
     r = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True)
     if r.returncode != 0:

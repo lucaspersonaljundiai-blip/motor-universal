@@ -70,6 +70,8 @@ def main(argv=None):
             cur = release.current(st)[0]
             bad = release.verify(st, cur) if cur else ["sem_release"]
             print(json.dumps({"release": cur, "violacoes": bad}, ensure_ascii=False)); return 0 if not bad else 1
+        if a.arg == "list":
+            print(json.dumps(release.list_releases(st), ensure_ascii=False)); return 0
         if a.arg == "rollback":
             rb = release.rollback(st); print(f"rollback para {rb[0]}" if rb[0] else "rollback indisponível"); return 0 if rb[0] else 1
         short, path = release.create(ROOT, st)
