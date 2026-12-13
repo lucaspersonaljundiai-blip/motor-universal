@@ -1,0 +1,68 @@
+{
+ "title": "Backlog do motor: robustez (13/12)",
+ "tasks": [
+  {
+   "key": "RECLIM",
+   "title": "Limitar recuperacoes por tarefa",
+   "prompt": "Em motor/watchdog.py, recover() deve contar quantas vezes seguidas cada tarefa foi recuperada sem concluir uma tentativa. Na terceira, a tarefa fica 'blocked' (em vez de 'ready') e abre uma ocorrencia com task_id. O contador zera quando uma tentativa e registrada (motor/engine.py). Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_recovery_limit && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "motor/watchdog.py",
+    "motor/engine.py"
+   ],
+   "prio": 1,
+   "deps": [],
+   "reqs": [
+    "RECLIM"
+   ]
+  },
+  {
+   "key": "ALERTAS",
+   "title": "Alerta de seguranca guarda o trecho e nao se fecha sozinho",
+   "prompt": "Em motor/security.py e motor/engine.py: o alerta de possivel instrucao maliciosa deve guardar o trecho que casou (sem segredos, curto) na descricao ou no historico, e a conclusao da tarefa NAO pode resolver automaticamente alertas de seguranca. Nao afrouxe nenhum padrao de deteccao. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_security_alerts && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "motor/security.py",
+    "motor/engine.py"
+   ],
+   "prio": 2,
+   "deps": [],
+   "reqs": [
+    "ALERTAS"
+   ]
+  },
+  {
+   "key": "NOTAS",
+   "title": "Historico de ocorrencias sem perda entre processos",
+   "prompt": "Em motor/issues.py (e motor/db.py se preciso), note() deve ser atomica entre processos, em SQLite e PostgreSQL: nenhuma anotacao pode ser perdida. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_notes_concurrent && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "motor/issues.py",
+    "motor/db.py"
+   ],
+   "prio": 3,
+   "deps": [],
+   "reqs": [
+    "NOTAS"
+   ]
+  },
+  {
+   "key": "ATOMIC",
+   "title": "Arquivos de controle de release escritos de forma atomica",
+   "prompt": "Em motor/release.py, _write deve gravar num temporario na mesma pasta e trocar com os.replace; se a troca falhar, remove o temporario e propaga o erro. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_release_atomic && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "motor/release.py"
+   ],
+   "prio": 4,
+   "deps": [],
+   "reqs": [
+    "ATOMIC"
+   ]
+  }
+ ]
+}

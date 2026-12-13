@@ -69,7 +69,10 @@ class Engine:
             return "emergência"
         watchdog.recover(self.db)
         self._unblock_human()
-        m = self.db.one("SELECT * FROM missions WHERE state='active' ORDER BY id LIMIT 1")
+        # missão toda concluída pode seguir 'active' (ocorrências abertas): não pode esconder a próxima
+        m = (self.db.one("SELECT * FROM missions WHERE state='active' AND EXISTS(SELECT 1 FROM tasks WHERE "
+                         "tasks.mission_id=missions.id AND tasks.state<>'done') ORDER BY id LIMIT 1")
+             or self.db.one("SELECT * FROM missions WHERE state='active' ORDER BY id LIMIT 1"))
         if not m:
             return "sem-missão"          # ocioso não consome orçamento nem pede ampliação
         reason = self.budget.check()

@@ -1,0 +1,3 @@
+# Missao 2 preparada (13/12)
+Missao 1 concluida (RELCTL, RELLIST, RELDOC). step() escolhia sempre a missao ativa mais antiga: corrigido (tests/test_next_mission.py).
+acceptance/missao_robustez.json: 4 tarefas; os testes de aceitacao falham hoje. Suite: 233 OK. Missao NAO carregada.
