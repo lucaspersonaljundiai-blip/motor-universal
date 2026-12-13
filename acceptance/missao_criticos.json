@@ -1,0 +1,123 @@
+{
+ "title": "Criticos da auditoria final de b63d956",
+ "requirements": [
+  {
+   "key": "ISOLA",
+   "text": "Testes rodam fora do projeto real"
+  },
+  {
+   "key": "REJEITA",
+   "text": "Pedido rejeitado nunca concede autorizacao"
+  },
+  {
+   "key": "LEITURA",
+   "text": "Auditor padrao somente leitura"
+  },
+  {
+   "key": "COMMIT",
+   "text": "Remoto recebe exatamente o conteudo aprovado"
+  },
+  {
+   "key": "PORTA",
+   "text": "Projeto com remoto exige autorizacao"
+  },
+  {
+   "key": "PROVA",
+   "text": "Auditoria de cobertura exige prova de testes e publicacao"
+  }
+ ],
+ "tasks": [
+  {
+   "key": "ISOLA",
+   "title": "Testes rodam fora do projeto real",
+   "prompt": "Em motor/engine.py e motor/sandbox.py: os testes executam codigo escrito pelo executor, entao devem rodar numa copia descartavel do projeto ja com as mudancas aceitas, sem gravar no projeto real. Caminhos absolutos continuam sendo limite conhecido (conta separada). Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Nao enfraqueca nenhuma protecao. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_tests_isolated && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "motor/engine.py",
+    "motor/sandbox.py"
+   ],
+   "prio": 1,
+   "deps": [],
+   "reqs": [
+    "ISOLA"
+   ]
+  },
+  {
+   "key": "REJEITA",
+   "title": "Pedido rejeitado nunca concede autorizacao",
+   "prompt": "Em motor/issues.py: approve() so concede autorizacao e fecha pendencia se ESTA chamada mudou o pedido de pendente para aprovado. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Nao enfraqueca nenhuma protecao. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_rejected_approval && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "motor/issues.py"
+   ],
+   "prio": 2,
+   "deps": [],
+   "reqs": [
+    "REJEITA"
+   ]
+  },
+  {
+   "key": "LEITURA",
+   "title": "Auditor padrao somente leitura",
+   "prompt": "Em motor/adapters.py: os perfis de default_registry() definem audit_argv somente leitura (claude: --permission-mode plan; codex: -s read-only), mantendo os conectores pessoais desligados. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Nao enfraqueca nenhuma protecao. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_default_auditor && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "motor/adapters.py"
+   ],
+   "prio": 3,
+   "deps": [],
+   "reqs": [
+    "LEITURA"
+   ]
+  },
+  {
+   "key": "COMMIT",
+   "title": "Remoto recebe exatamente o conteudo aprovado",
+   "prompt": "Em motor/engine.py e motor/vcs.py: conferir o conteudo no que sera de fato commitado (indice/arvore), depois de estar na branch de trabalho; publicar o SHA do commit da tarefa e confirmar esse SHA no remoto, sem levar commits alheios. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Nao enfraqueca nenhuma protecao. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_published_commit && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "motor/engine.py",
+    "motor/vcs.py"
+   ],
+   "prio": 4,
+   "deps": [],
+   "reqs": [
+    "COMMIT"
+   ]
+  },
+  {
+   "key": "PORTA",
+   "title": "Projeto com remoto exige autorizacao",
+   "prompt": "Em motor/cli.py: build() ativa authz_repo tambem quando o projeto de trabalho tem remoto git configurado, mesmo com banco fora dele. Ambiente isolado sem remoto continua como hoje. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Nao enfraqueca nenhuma protecao. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_gate_external_project && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "motor/cli.py"
+   ],
+   "prio": 5,
+   "deps": [],
+   "reqs": [
+    "PORTA"
+   ]
+  },
+  {
+   "key": "PROVA",
+   "title": "Auditoria de cobertura exige prova de testes e publicacao",
+   "prompt": "Em motor/engine.py: coverage_audit so cobre um requisito se cada tarefa tem evidencia 'testes' e, com use_vcs, evidencia 'commit' com publicacao=True. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Nao enfraqueca nenhuma protecao. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_final_evidence && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "motor/engine.py"
+   ],
+   "prio": 6,
+   "deps": [],
+   "reqs": [
+    "PROVA"
+   ]
+  }
+ ]
+}
