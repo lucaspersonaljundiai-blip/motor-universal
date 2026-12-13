@@ -1,0 +1,67 @@
+{
+ "title": "Correcoes graves da auditoria final (13/12)",
+ "tasks": [
+  {
+   "key": "PARADA",
+   "title": "Pausa e emergencia impedem a publicacao",
+   "prompt": "Em motor/engine.py: pausa ou emergencia acionada durante teste ou auditoria deve impedir commit e push. Confira o controle imediatamente antes de cada um; o trabalho aprovado fica em 'awaiting_push' e e publicado quando o Lucas liberar, sem refazer. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Nao enfraqueca nenhuma protecao. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_halt_before_publish && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "motor/engine.py"
+   ],
+   "prio": 1,
+   "deps": [],
+   "reqs": [
+    "PARADA"
+   ]
+  },
+  {
+   "key": "ORDEM",
+   "title": "Tarefa nao e publicada antes da dependencia",
+   "prompt": "Em motor/engine.py: a finalizacao (commit/push/done) deve exigir que todas as dependencias estejam 'done', por qualquer caminho. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Nao enfraqueca nenhuma protecao. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_dependency_order && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "motor/engine.py"
+   ],
+   "prio": 2,
+   "deps": [],
+   "reqs": [
+    "ORDEM"
+   ]
+  },
+  {
+   "key": "APROVADO",
+   "title": "Publicar somente o conteudo aprovado",
+   "prompt": "Em motor/engine.py e motor/vcs.py: guardar o hash de cada arquivo da tarefa quando os testes passam; na publicacao, se algum mudou, nao publicar: a tarefa volta a 'ready' para ser testada e auditada de novo, com ocorrencia. O commit leva somente os arquivos da tarefa, mesmo que outros estejam no indice (sem descartar o que esta no indice). Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Nao enfraqueca nenhuma protecao. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_publish_approved_content && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "motor/engine.py",
+    "motor/vcs.py"
+   ],
+   "prio": 3,
+   "deps": [],
+   "reqs": [
+    "APROVADO"
+   ]
+  },
+  {
+   "key": "VAZIA",
+   "title": "Missao sem tarefas nunca e completa",
+   "prompt": "Em motor/planner.py e motor/engine.py: missao sem tarefas ou sem requisitos e um problema de plano e a auditoria de cobertura nunca a marca como completa. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Nao enfraqueca nenhuma protecao. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_empty_mission && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 900,
+   "allowed_paths": [
+    "motor/planner.py",
+    "motor/engine.py"
+   ],
+   "prio": 4,
+   "deps": [],
+   "reqs": [
+    "VAZIA"
+   ]
+  }
+ ]
+}
