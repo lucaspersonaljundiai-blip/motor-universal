@@ -54,7 +54,7 @@ class Engine:
             self.db.set_ctl("emergency", "1")
             issues.open_issue(self.db, "ERRO", f"Integridade do motor violada: {bad}", "critica",
                               fingerprint="engine-integrity", owner="lucas")
-            self.db.insert("approvals", kind="seguranca", descr=f"Motor modificado indevidamente: {bad}", ts=time.time())
+            issues.request_human(self.db, "seguranca", f"Motor modificado indevidamente: {bad}", "integridade violada")
             return False
         return True
 
@@ -67,15 +67,15 @@ class Engine:
             return h
         if not self.integrity_ok():
             return "emergência"
-        reason = self.budget.check()
-        if reason:
-            self.db.insert("approvals", kind="despesa", descr=reason, ts=time.time())
-            return "limite"
         watchdog.recover(self.db)
         self._unblock_human()
         m = self.db.one("SELECT * FROM missions WHERE state='active' ORDER BY id LIMIT 1")
         if not m:
-            return "sem-missão"
+            return "sem-missão"          # ocioso não consome orçamento nem pede ampliação
+        reason = self.budget.check()
+        if reason:
+            issues.request_human(self.db, "despesa", reason, "ampliar o limite exige Lucas")   # deduplicado
+            return "limite"
         waiting = False
         for t in self.db.rows("SELECT * FROM tasks WHERE mission_id=? AND state IN ('awaiting_audit','awaiting_push') ORDER BY prio", (m["id"],)):
             if planner.pending_deps(self.db, t):
