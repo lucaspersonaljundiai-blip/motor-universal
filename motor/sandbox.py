@@ -118,7 +118,8 @@ def _match(rel, globs):
 
 
 class Sandbox:
-    def __init__(self, source, track=True):
+    def __init__(self, source, track=True, code=False):
+        self.code = code                # só na cópia de testes: código-fonte com "credentials" no nome entra
         self.source = os.path.abspath(source)
         self.path = tempfile.mkdtemp(prefix="motor-sbx-")
         self._copy()
@@ -133,7 +134,11 @@ class Sandbox:
                 rel = os.path.normpath(os.path.join(rel_dir, f)).replace("\\", "/")
                 src = os.path.join(dirpath, f)
                 if os.path.islink(src) or _match(rel, [g for g in IMMUTABLE_GLOBS if "credentials" in g or g.startswith(".env") or g.endswith(".pem") or "id_rsa" in g]):
-                    continue            # segredos e links nunca entram na cópia do executor
+                    # segredos e links nunca entram na cópia do executor. A cópia de testes recebe o código-fonte .py
+                    # (ex.: motor/credentials.py) somente se a varredura não achar segredo nele.
+                    if os.path.islink(src) or not (self.code and f.lower().endswith(".py")
+                                                   and not security.scan_tree(self.source, only=[src])):
+                        continue
                 shutil.copy2(src, os.path.join(self.path, rel_dir, f) if rel_dir != "." else os.path.join(self.path, f))
 
     def sync_back(self, real, protected_globs=(), allowed=(), extra_immutable=()):
@@ -174,7 +179,7 @@ def disposable_copy(source):
     """Cópia descartável (sem .git, state, segredos, links) para rodar testes: o código escrito pelo executor
     é executado pelos testes e não pode gravar no projeto real. Nada volta ao projeto (não há sync_back).
     LIMITE CONHECIDO: caminhos absolutos ainda alcançam o projeto real (exige conta separada)."""
-    return Sandbox(source, track=False)
+    return Sandbox(source, track=False, code=True)
 
 
 def unsafe_name(rel):
