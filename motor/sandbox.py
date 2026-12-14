@@ -182,6 +182,66 @@ def disposable_copy(source):
     return Sandbox(source, track=False, code=True)
 
 
+def task_view(source, files):
+    """Cópia descartável para a AUDITORIA: conteúdo já gravado (HEAD) + somente os arquivos desta tarefa (`files`,
+    lidos do projeto; ausente no projeto = removido). Sobras não gravadas de outras tarefas não entram.
+    Mesmos filtros da cópia do executor (sem .git, state, segredos, links).
+    Falha FECHADA: só retorna None quando o Git afirma que a pasta NÃO é um repositório (sem versionamento: quem chama
+    mantém o comportamento anterior). Git ausente, tempo esgotado, repositório inválido/inseguro ou qualquer outra falha
+    levantam OSError (nunca se cai para o projeto real com sobras alheias). Repositório sem commits: base vazia."""
+    import subprocess
+    source = os.path.abspath(source)
+    cenv = {**os.environ, "LC_ALL": "C", "LANGUAGE": "C"}  # mensagens do Git estáveis (sem tradução) para a decisão
+
+    def git(*args, timeout=120):
+        try:
+            return subprocess.run(["git", "-C", source, *args], capture_output=True, text=True, env=cenv,
+                                  timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise OSError(f"git {args[0]} excedeu o tempo")
+    r = git("rev-parse", "--show-prefix")
+    if r.returncode != 0:
+        if "not a git repository" in (r.stderr or "").lower():
+            return None                                     # sem versionamento: comportamento anterior
+        raise OSError(f"git rev-parse falhou: {(r.stderr or '').strip()[:300]}")
+    prefix = r.stdout.strip().rstrip("/")
+    h = git("rev-parse", "--verify", "-q", "HEAD^{commit}")
+    if h.returncode == 0:
+        tree = f"HEAD:{prefix}" if prefix else "HEAD"     # projeto em subpasta do repositório: só a subárvore dele
+    elif h.returncode == 1 and not (h.stderr or "").strip():
+        tree = None                                         # repositório sem commits: nada gravado, base vazia
+    else:
+        raise OSError(f"git rev-parse HEAD falhou: {(h.stderr or '').strip()[:300]}")
+    base = tempfile.mkdtemp(prefix="motor-head-")
+    idx = tempfile.mkdtemp(prefix="motor-idx-")
+    try:
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(idx, "index")}   # índice temporário: o do usuário fica intocado
+        for args in ((["read-tree", tree], ["checkout-index", "-a", "-f"]) if tree else ()):
+            try:
+                r = subprocess.run(["git", "-C", source, f"--work-tree={base}", *args], capture_output=True, env=env,
+                                   timeout=300)
+            except subprocess.TimeoutExpired:
+                raise OSError(f"git {args[0]} excedeu o tempo")
+            if r.returncode != 0:
+                raise OSError(f"git {args[0]} falhou: {r.stderr.decode('utf-8', 'replace').strip()[:300]}")
+        root = os.path.abspath(base)
+        for rel in sorted(set(files)):
+            rel = str(rel).replace("\\", "/")
+            dst = os.path.abspath(os.path.join(root, rel))
+            if rel.startswith("/") or ".." in rel.split("/") or unsafe_name(rel) or not dst.startswith(root + os.sep):
+                continue
+            src = os.path.join(source, rel)
+            if os.path.isfile(src) and not os.path.islink(src):
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(src, dst)
+            elif os.path.lexists(dst) and not os.path.isdir(dst):
+                os.remove(dst)
+        return Sandbox(base, track=False)
+    finally:
+        shutil.rmtree(idx, ignore_errors=True)
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def unsafe_name(rel):
     """O Windows ignora ponto/espaço no fim de um nome: 'CLAUDE.md.' escaparia dos globs e gravaria no protegido."""
     return any(part.endswith((" ", ".")) for part in rel.split("/") if part not in (".", ".."))

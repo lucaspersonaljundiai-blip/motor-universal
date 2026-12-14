@@ -69,6 +69,9 @@ class Engine:
             return "emergência"
         watchdog.recover(self.db)
         self._unblock_human()
+        if not self.db.one("SELECT id FROM missions WHERE state='active' AND EXISTS(SELECT 1 FROM tasks WHERE "
+                           "tasks.mission_id=missions.id AND tasks.state<>'done') LIMIT 1"):
+            self._load_next_from_queue()
         # missão toda concluída pode seguir 'active' (ocorrências abertas): não pode esconder a próxima
         m = (self.db.one("SELECT * FROM missions WHERE state='active' AND EXISTS(SELECT 1 FROM tasks WHERE "
                          "tasks.mission_id=missions.id AND tasks.state<>'done') ORDER BY id LIMIT 1")
@@ -110,6 +113,68 @@ class Engine:
                 break
             time.sleep(sleep)
         return last
+
+    def _load_next_from_queue(self):
+        """Carrega o próximo *.json (ordem de nome) de cfg['queue_dir'] que ainda não virou missão. Cada arquivo vira
+        missão uma única vez (marca persistente no banco, na mesma transação). Arquivo inválido vira ocorrência e é pulado."""
+        qdir = self.cfg.get("queue_dir")
+        if not qdir or not os.path.isdir(qdir):
+            return None
+        for name in sorted(n for n in os.listdir(qdir) if n.lower().endswith(".json")):
+            path = os.path.join(qdir, name)
+            key = f"fila:{name}"
+            if self.db.get_ctl(key) or not os.path.isfile(path):
+                continue
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    src = fh.read()
+                self._check_queue_plan(src)             # create_mission aceita Markdown: a fila exige JSON válido
+                with watchdog.transaction(self.db):     # missão + marca: tudo ou nada (nunca duplica)
+                    if self.db.get_ctl(key):
+                        continue
+                    mid, problems = planner.create_mission(self.db, src)
+                    self.db.set_ctl(key, str(mid))
+            except Exception as e:                      # arquivo inválido não derruba o motor
+                self.db.set_ctl(key, "invalido")
+                issues.open_issue(self.db, "ERRO", f"Missão da fila inválida ({name}): {type(e).__name__}: {e}"[:500], "alta",
+                                  fingerprint=f"fila-invalida-{name}"[:200],
+                                  criteria="Arquivo da fila corrigido e reenviado com outro nome.")
+                self.db.event("queue_invalid", None, arquivo=name)
+                continue
+            if problems:
+                issues.open_issue(self.db, "LACUNA", f"Plano da missão {mid} ({name}): {'; '.join(problems)}"[:500], "alta",
+                                  fingerprint=f"fila-plano-{name}"[:200])
+            self.db.event("queue_loaded", None, arquivo=name, missao=mid)
+            return mid
+        return None
+
+    @staticmethod
+    def _check_queue_plan(src):
+        """Arquivo da fila só vira missão se for um plano JSON estruturado e coerente. Sem isso, o fallback Markdown do
+        planner transformaria qualquer texto (ou JSON vazio/torto) em missão. Levanta ValueError com o motivo."""
+        try:
+            d = json.loads(src)
+        except ValueError as e:
+            raise ValueError(f"não é JSON válido: {e}") from None
+        if not isinstance(d, dict):
+            raise ValueError("o plano deve ser um objeto JSON")
+        tasks = d.get("tasks")
+        if not isinstance(tasks, list) or not tasks:
+            raise ValueError("'tasks' ausente ou vazio")
+        for t in tasks:
+            if not isinstance(t, dict) or not isinstance(t.get("key"), str) or not t["key"].strip() \
+                    or not isinstance(t.get("title"), str) or not t["title"].strip():
+                raise ValueError("toda tarefa precisa de 'key' e 'title' (texto não vazio)")
+        reqs = d.get("requirements")
+        if reqs is not None and (not isinstance(reqs, list) or not all(isinstance(r, dict) and isinstance(r.get("key"), str)
+                                                                      and isinstance(r.get("text"), str) for r in reqs)):
+            raise ValueError("'requirements' deve ser lista de objetos com 'key' e 'text'")
+        if len({t["key"] for t in tasks}) != len(tasks):
+            raise ValueError("chaves de tarefa duplicadas")
+        _, preqs, ptasks = planner.load_plan(json.dumps(d))
+        problems = planner.validate(preqs, ptasks)
+        if problems:
+            raise ValueError("plano incoerente: " + "; ".join(problems))
 
     def _unblock_human(self):
         """Tarefa em 'blocked_human' volta a 'ready' quando o pedido correspondente foi aprovado por humano."""
@@ -276,6 +341,11 @@ class Engine:
                 self.db.set_ctl(f"files:{task['id']}", json.dumps(sorted(old | set(applied))))
             self.db.event("sync_back", task["id"], aplicados=len(applied), rejeitados=rejected)
         after = security.file_hashes(self.workdir)
+        if not sbx:                 # sem cópia: os arquivos desta tarefa são os que mudaram no projeto durante a execução
+            touched = [k for k in set(before) | set(after) if before.get(k) != after.get(k)]
+            if touched:
+                old = set(json.loads(self.db.get_ctl(f"files:{task['id']}") or "[]"))
+                self.db.set_ctl(f"files:{task['id']}", json.dumps(sorted(old | set(touched))))
         ws_hash = security.tree_hash(self.workdir)
         out = security.redact(res.output)
         bad = sandbox.guard_violations(guard0, sandbox.guard_hashes(self.workdir))
@@ -441,16 +511,35 @@ class Engine:
                 self.db.update("tasks", task["id"], state="awaiting_audit")
             return "auditoria-pendente"
         spec = json.loads(task["spec"])
+        # o auditor vê só o gravado (HEAD) + os arquivos DESTA tarefa, numa cópia descartável (sem sobras alheias)
+        view = None
+        # vale com ou sem cópia do executor; falha da cópia é falha FECHADA (auditoria pendente, nunca no projeto real)
+        if self.cfg.get("use_vcs"):
+            try:
+                view = sandbox.task_view(self.workdir, json.loads(self.db.get_ctl(f"files:{task['id']}") or "[]"))
+            except OSError as e:
+                issues.open_issue(self.db, "PENDENCIA", f"Cópia de auditoria de {task['key']} falhou: {e}"[:500], "alta",
+                                  task["id"], fingerprint=f"audit-view-{task['id']}")
+                if task["state"] != "awaiting_audit":
+                    self.db.update("tasks", task["id"], state="awaiting_audit")
+                return "auditoria-pendente"
+        try:
+            return self._audit_in(task, aud, spec, view.path if view else self.workdir)
+        finally:
+            if view:
+                view.cleanup()
+
+    def _audit_in(self, task, aud, spec, adir):
         tests = self.db.one("SELECT content FROM evidence WHERE task_id=? AND kind='testes' ORDER BY id DESC LIMIT 1", (task["id"],))
-        files = sorted(security.file_hashes(self.workdir))[:200]
+        files = sorted(security.file_hashes(adir))[:200]
         prompt = (f"{self._instructions()}\nVocê é AUDITOR INDEPENDENTE. NÃO modifique nenhum arquivo.\n"
                   f"Tarefa: {task['title']}\n{spec.get('prompt', '')}\nArquivos: {files}\n"
                   f"Saída dos testes:\n{(tests or {}).get('content', '')[-3000:]}\n"
                   "Verifique requisito atendido, testes não manipulados e ausência de regressão/segredos. "
                   "Primeira linha OBRIGATÓRIA: 'VEREDITO: APROVADO' ou 'VEREDITO: REPROVADO', depois as justificativas.")
-        h0 = security.tree_hash(self.workdir)
+        h0, hw0 = security.tree_hash(adir), security.tree_hash(self.workdir)
         with self._alive():
-            res = aud.run(prompt, self.workdir, security.clean_env(), self.cfg.get("audit_timeout", 900), None, None, mode="audit")
+            res = aud.run(prompt, adir, security.clean_env(), self.cfg.get("audit_timeout", 900), None, None, mode="audit")
         self.budget.record(task["id"], aud.name, res.cost, res.seconds)
         notes = security.redact(res.output)
         if not res.ok and states.is_quota(notes):
@@ -458,7 +547,7 @@ class Engine:
         # veredito só da resposta FINAL do auditor: a transcrição (stderr) pode ecoar arquivos e não decide nada
         answer = notes if res.stdout is None else security.redact(res.stdout)
         first = next((l for l in answer.splitlines() if l.strip()), "").strip().upper()
-        tampered = security.tree_hash(self.workdir) != h0
+        tampered = security.tree_hash(adir) != h0 or security.tree_hash(self.workdir) != hw0
         if not res.ok or tampered:
             verdict = "inconclusivo"
             notes = ("auditor modificou o workspace; auditoria inválida. " if tampered else "falha do auditor. ") + notes[-500:]
