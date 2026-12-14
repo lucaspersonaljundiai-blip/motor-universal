@@ -22,43 +22,63 @@ def build(args):
     cfg.setdefault("queue_dir", os.path.join(work, "state", "fila"))
     # em produção o código roda de uma release (ROOT é a cópia): o repositório do motor é o dono do banco em <repo>/state/
     owns_db = os.path.realpath(args.db) == os.path.join(work, "state", "motor.db")
-    if "authz_repo" not in cfg and (work == os.path.realpath(ROOT) or owns_db or _may_have_remote(work)):
+    # a porta não depende de onde está o banco: com --db/MOTOR_DB em caminho alternativo, um repositório git (com ou
+    # sem remoto) continua passando pelo registro de autorizações para commit/push
+    # MOTOR_CFG vem do ambiente (qualquer processo/agente o define): não pode desligar a porta (authz_repo null/""/false)
+    # nem redirecioná-la para outro repositório já autorizado. A decisão é só daqui; o pedido externo só pode ENDURECER
+    # (ativar a porta onde ela estaria desligada), nunca afrouxar.
+    requested = cfg.pop("authz_repo", None)
+    if work == os.path.realpath(ROOT) or owns_db or _may_publish(work):
         cfg["authz_repo"] = os.path.basename(work)     # commit/push passam pelo registro de autorizações
+    elif isinstance(requested, str) and requested.strip():
+        cfg["authz_repo"] = requested
     if owns_db:
         cfg.setdefault("test_log", os.path.join(work, "state", "testes-ao-vivo.log"))
     return db, reg, Engine(db, reg, args.workdir, ROOT, cfg)
 
 
-def _may_have_remote(work):
-    """True se o projeto tem remoto git OU se não dá para afirmar com segurança que não tem (falha fechada).
-    Só é False quando o diretório comprovadamente não é repositório git, ou quando o git responde sem erro
-    que não há remoto configurado. Erro, timeout ou git ausente num repositório => porta ativa."""
-    import subprocess
-    if not any(os.environ.get(v) for v in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")):
-        d, in_repo = work, False
-        while True:
-            try:                                        # os.path.lexists engoliria OSError e falharia aberta
-                os.lstat(os.path.join(d, ".git"))
-                in_repo = True
-                break
-            except (FileNotFoundError, NotADirectoryError):
-                pass                                    # comprovadamente ausente neste nível
-            except Exception:
-                return True                             # acesso negado/erro de E/S: indeterminado => porta ativa
-            parent = os.path.dirname(d)
-            if parent == d:
-                break
-            d = parent
-        if not in_repo:
+def _may_publish(work):
+    """True se o projeto pode receber commit/push (é repositório git, com ou sem remoto) OU se não dá para afirmar
+    com segurança que não é (falha fechada). Só é False quando o diretório comprovadamente não é repositório git.
+    Repositório sem remoto também recebe commit: a ausência de remoto não desliga a porta de autorização."""
+    if any(os.environ.get(v) for v in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")):
+        return True                                     # git apontado por ambiente: há repositório
+    d = work
+    while True:
+        try:                                            # os.path.lexists engoliria OSError e falharia aberta
+            os.lstat(os.path.join(d, ".git"))
+            return True
+        except (FileNotFoundError, NotADirectoryError):
+            pass                                        # comprovadamente ausente neste nível
+        except Exception:
+            return True                                 # acesso negado/erro de E/S: indeterminado => porta ativa
+        parent = os.path.dirname(d)
+        if parent == d:
             return False                                # ambiente isolado sem git: nada a publicar
+        d = parent
+
+
+def _human_order(action):
+    """Ordem direta e atual de Lucas (release de produção nunca é autorização permanente, ver authz.NEVER): exige
+    terminal interativo e confirmação digitada na hora. Sem terminal (agente, hook, script, entrada redirecionada)
+    a operação é recusada; nada é feito."""
     try:
-        r = subprocess.run(["git", "-C", work, "remote"], capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=30)
-    except Exception:                                   # git ausente, timeout, erro de SO: indeterminado
-        return True
-    if r.returncode != 0:
-        return True                                     # repositório presente mas git falhou: indeterminado
-    return bool(r.stdout.strip())
+        interactive = sys.stdin is not None and sys.stdin.isatty() and sys.stdout is not None and sys.stdout.isatty()
+    except Exception:
+        interactive = False
+    if not interactive:
+        print(f"erro: {action} de produção exige ordem direta de Lucas em terminal interativo; nada foi feito",
+              file=sys.stderr)
+        return False
+    word = action.upper()
+    try:
+        ans = input(f"{action} de produção: confirme digitando {word}: ")
+    except (EOFError, KeyboardInterrupt):
+        ans = ""
+    if ans.strip() != word:
+        print(f"erro: confirmação não recebida; {action} cancelado", file=sys.stderr)
+        return False
+    return True
 
 
 class _Parser(argparse.ArgumentParser):
@@ -134,6 +154,10 @@ def main(argv=None):
             print(json.dumps({"release": cur, "violacoes": bad}, ensure_ascii=False)); return 0 if not bad else 1
         if a.arg == "list":
             print(json.dumps(release.list_releases(st), ensure_ascii=False)); return 0
+        if a.arg not in (None, "rollback"):
+            print(f"erro: subcomando de release desconhecido: {a.arg}; nada foi feito", file=sys.stderr); return 2
+        if not _human_order("rollback" if a.arg == "rollback" else "release"):
+            return 1
         if a.arg == "rollback":
             rb = release.rollback(st); print(f"rollback para {rb[0]}" if rb[0] else "rollback indisponível"); return 0 if rb[0] else 1
         short, path = release.create(ROOT, st)
