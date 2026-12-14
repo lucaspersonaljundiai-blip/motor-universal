@@ -17,6 +17,9 @@ def build(args):
     cfg = {"instructions": [os.path.join(ROOT, f) for f in ("AGENTS.md", "MISSION.md")], "heartbeat": os.environ.get("MOTOR_HEARTBEAT") or os.path.join(ROOT, "state", "heartbeat"),
            **json.loads(os.environ.get("MOTOR_CFG", "{}"))}
     work = os.path.realpath(args.workdir)
+    # próxima missão: *.json, ordem de nome, uma vez cada. Fila do PROJETO (workdir), nunca de ROOT: em produção ROOT é
+    # a cópia da release e a fila lá seria descartada/ignorada a cada nova versão
+    cfg.setdefault("queue_dir", os.path.join(work, "state", "fila"))
     # em produção o código roda de uma release (ROOT é a cópia): o repositório do motor é o dono do banco em <repo>/state/
     owns_db = os.path.realpath(args.db) == os.path.join(work, "state", "motor.db")
     if "authz_repo" not in cfg and (work == os.path.realpath(ROOT) or owns_db or _may_have_remote(work)):
