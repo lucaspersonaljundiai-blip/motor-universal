@@ -300,7 +300,8 @@ class Engine:
         strategy = min(max(repeats, self._rejections(task["id"])), len(STRATEGIES) - 1)   # reprovação também muda a estratégia
         cp = json.loads(task["checkpoint"])
         prompt = self._prompt(task, spec, cp, strategy)
-        prot_globs = spec.get("protected", self.cfg["protected_globs"])
+        prot_globs = list(self.cfg["protected_globs"]) + [g for g in (spec.get("protected") or [])
+                                                          if g not in self.cfg["protected_globs"]]   # tarefa só acrescenta
         protected = security.snapshot(self.workdir, prot_globs)
         before = security.file_hashes(self.workdir)
         guard0 = sandbox.guard_hashes(self.workdir)
