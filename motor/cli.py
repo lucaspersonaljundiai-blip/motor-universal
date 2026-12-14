@@ -21,6 +21,8 @@ def build(args):
     owns_db = os.path.realpath(args.db) == os.path.join(work, "state", "motor.db")
     if "authz_repo" not in cfg and (work == os.path.realpath(ROOT) or owns_db or _may_have_remote(work)):
         cfg["authz_repo"] = os.path.basename(work)     # commit/push passam pelo registro de autorizações
+    if owns_db:
+        cfg.setdefault("test_log", os.path.join(work, "state", "testes-ao-vivo.log"))
     return db, reg, Engine(db, reg, args.workdir, ROOT, cfg)
 
 

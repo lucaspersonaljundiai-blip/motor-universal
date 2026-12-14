@@ -375,8 +375,11 @@ class Engine:
             return "sem test_cmd definido", False       # sem teste executável, sem aprovação
         copy = sandbox.disposable_copy(self.workdir)     # testes rodam código do executor: nunca no projeto real
         try:
+            log = self.cfg.get("test_log")
+            if log:         # acompanhamento ao vivo: um nome de teste por linha; o resultado é o mesmo
+                cmd = re.sub(r"-m unittest (discover )?(?!-v)", r"-m unittest \1-v ", cmd)
             r = run_monitored(cmd, copy.path, security.clean_env(), None, spec.get("test_timeout", 600),
-                              mon.on_activity, None, shell=True)
+                              mon.on_activity, None, shell=True, log=log)
         finally:
             copy.cleanup()
         return security.redact(r.output), r.ok

@@ -51,7 +51,25 @@ def kill_pid_tree(pid):
 ISOLATE = {"max_processes": 64, "max_memory_mb": 6144, "enabled": True}   # ajustável pelo motor (cfg)
 
 
-def run_monitored(argv, cwd, env, stdin_text=None, timeout=600, on_activity=None, should_stop=None, shell=False, on_start=None):
+class LiveLog:
+    """Saída de um comando gravada enquanto ele roda, para o painel acompanhar. Sempre o texto inteiro já sem
+    segredos (um segredo partido em duas linhas não escapa). Falha de gravação nunca derruba o comando."""
+
+    def __init__(self, path, command):
+        self.path, self.text, self.lock = path, f"$ {command}\n\n", threading.Lock()
+        self.write("")
+
+    def write(self, piece):
+        with self.lock:
+            self.text = (self.text + piece)[-60_000:]
+            try:
+                with open(self.path, "w", encoding="utf-8") as fh:
+                    fh.write(security.redact(self.text))
+            except OSError:
+                pass
+
+
+def run_monitored(argv, cwd, env, stdin_text=None, timeout=600, on_activity=None, should_stop=None, shell=False, on_start=None, log=None):
     """Executa subprocesso emitindo sinais de atividade por linha de saída.
     should_stop() -> str|None permite ao watchdog abortar (stall/cancel)."""
     t0 = time.time()
@@ -67,10 +85,13 @@ def run_monitored(argv, cwd, env, stdin_text=None, timeout=600, on_activity=None
         on_start(proc.pid)
     chunks: list[str] = []
     final: list[str] = []
+    ao_vivo = LiveLog(log, argv) if log else None
 
     def pump(stream, keep):
         for line in stream:
             chunks.append(line)
+            if ao_vivo:
+                ao_vivo.write(line)
             if keep is not None:
                 keep.append(line)
             if on_activity:
