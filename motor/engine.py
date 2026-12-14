@@ -703,7 +703,7 @@ class Engine:
                 else:
                     sha = vcs.commit(self.workdir, msg, paths=None) or ""
             except vcs.VcsError as e:
-                issues.open_issue(self.db, "PENDENCIA", f"Commit falhou em {task['key']}: {e}", "alta", task["id"], fingerprint=f"commit-{task['id']}")
+                issues.open_issue(self.db, "PENDENCIA", f"Commit falhou em {task['key']}: {vcs.redact_url(e)}", "alta", task["id"], fingerprint=f"commit-{task['id']}")
                 return "commit-falhou"
             self.db.set_ctl(f"commit:{task['id']}", sha)
             h = self.halted()

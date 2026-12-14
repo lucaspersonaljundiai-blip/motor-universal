@@ -6,15 +6,37 @@ from . import security
 
 PROTECTED = ("main", "master")
 
+import re as _re_url
+# userinfo = tudo entre "esquema://" e o ÚLTIMO "@" antes da primeira "/" (a senha pode conter "@")
+_URL_USERINFO = _re_url.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\s]*@")
+
+
+def redact_url(text):
+    """Remove usuário/senha de qualquer URL no texto (mensagens de erro do git citam o endereço do remoto)."""
+    return _URL_USERINFO.sub(r"\1***@", str(text or ""))
+
 
 class VcsError(Exception):
-    pass
+    """Erro do controlador de versões. Sai SEMPRE limpo: os argumentos passam por `redact_url` na construção, então
+    nenhuma mensagem (gravada em ocorrências, eventos ou impressa pelos hooks) carrega credenciais de URL do remoto."""
+
+    def __init__(self, *args):
+        super().__init__(*(redact_url(a) if isinstance(a, str) else a for a in args))
+
+
+# Todo git deste módulo ignora refs/replace (`git replace` faria a varredura conferir um objeto substituto enquanto o
+# push publica o original). A opção também é exportada pelo git aos processos filhos (hooks pre-commit/pre-push).
+_GIT = ("git", "--no-replace-objects", "-C")
 
 
 def git(repo, *args, check=True):
-    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    try:
+        r = subprocess.run([*_GIT, repo, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=120)
+    except subprocess.TimeoutExpired:   # a mensagem do TimeoutExpired cita o comando inteiro (com a URL do remoto)
+        raise VcsError(f"{redact_url('git ' + ' '.join(args))}: tempo esgotado") from None
     if check and r.returncode != 0:
-        raise VcsError(f"git {' '.join(args)}: {r.stderr.strip()[:300]}")
+        raise VcsError(f"{redact_url('git ' + ' '.join(args))}: {redact_url(r.stderr.strip())[:300]}")
     return r.stdout.strip()
 
 
@@ -25,7 +47,7 @@ def branch(repo):
 def ensure_work_branch(repo, name):
     if branch(repo) == name:
         return
-    exists = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", name], capture_output=True).returncode == 0
+    exists = subprocess.run([*_GIT, repo,"rev-parse", "--verify", name], capture_output=True).returncode == 0
     git(repo, "checkout", name) if exists else git(repo, "checkout", "-b", name)
 
 
@@ -38,59 +60,147 @@ def commit(repo, message, paths=None):
     elif paths:                     # lista vazia: a tarefa não mudou nada, não arrasta arquivo alheio
         git(repo, "add", "--", *paths)
         # só os arquivos da tarefa: o que mais estiver no índice fica lá, intocado e fora do commit
-        staged = git(repo, "diff", "--cached", "--name-only", "--", *paths).splitlines()
+        staged = [n for n in _git_env(repo, ["diff", "--cached", "--name-only", "-z", "--no-renames", "--", *paths],
+                                      strip=False).split("\0") if n]
     else:
         staged = []
     if not staged:
         return git(repo, "rev-parse", "HEAD") if has_commits(repo) else None
-    import os
-    hits = security.scan_tree(repo, only=[os.path.join(repo, p) for p in staged if os.path.isfile(os.path.join(repo, p))])
+    # Monta a ÁRVORE exata do commit a partir de um retrato do índice (nunca relê a cópia de trabalho, ao contrário de
+    # `git commit --only`), varre essa mesma árvore e grava exatamente ela: o conteúdo varrido é o conteúdo commitado.
+    import os, shutil, tempfile
+    head = _rev(repo, "HEAD")
+    if paths is None:
+        tree = _git_env(repo, ["write-tree"])           # retrato atômico do índice inteiro
+    else:
+        snap = _git_env(repo, ["ls-files", "-s", "-z", "--", *(f":(literal){n}" for n in staged)], strip=False)
+        present = {e.partition("\t")[2] for e in snap.split("\0") if "\t" in e}
+        tmp = tempfile.mkdtemp(prefix="motor-idx-")
+        env = {"GIT_INDEX_FILE": os.path.join(tmp, "index")}
+        try:
+            _git_env(repo, ["read-tree", head] if head else ["read-tree", "--empty"], env)
+            for n in staged:
+                if n not in present:
+                    _git_env(repo, ["update-index", "--force-remove", "--", n], env)
+            if snap:
+                _git_env(repo, ["update-index", "-z", "--index-info"], env,
+                         data=(snap if snap.endswith("\0") else snap + "\0").encode("utf-8"))
+            tree = _git_env(repo, ["write-tree"], env)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    base = f"{head}^{{tree}}" if head else _empty_tree(repo)
+    hits = _scan_tree_change(repo, base, tree)
     if hits:
         git(repo, "reset", "-q", "--", *(staged if paths is not None else []), check=False)
         raise VcsError(f"segredo detectado em {sorted({h[0] for h in hits})}; commit abortado")
-    only = ["--only", "--", *staged] if paths is not None else []
-    git(repo, "-c", "user.name=motor-universal", "-c", "user.email=motor@localhost", "commit", "-q", "-m", message, *only)
-    return git(repo, "rev-parse", "HEAD")
+    if head and tree == git(repo, "rev-parse", f"{head}^{{tree}}"):
+        return head
+    ident = ["-c", "user.name=motor-universal", "-c", "user.email=motor@localhost"]
+    sha = _git_env(repo, [*ident, "commit-tree", tree, *(["-p", head] if head else []), "-m", message])
+    git(repo, "update-ref", "-m", f"commit: {message.splitlines()[0] if message else ''}", "HEAD", sha, head or "")
+    return sha
+
+
+def _empty_tree(repo):
+    t = _git_env(repo, ["hash-object", "-t", "tree", "-w", "--stdin"], data=b"")
+    if not t:
+        raise VcsError("não foi possível calcular a árvore vazia; commit abortado")
+    return t
+
+
+def _scan_tree_change(repo, a, b):
+    """Varre o conteúdo INTEIRO de cada blob criado/alterado de `a` para `b` (árvores/commits). FALHA FECHADA."""
+    raw = _git_env(repo, ["diff", "--raw", "-z", "--no-abbrev", "--diff-filter=d", *_DIFF_OPTS, a, b], strip=False)
+    parts, hits, i = raw.split("\0"), [], 0
+    while i < len(parts):
+        meta = parts[i]
+        if not meta:
+            i += 1
+            continue
+        if not meta.startswith(":") or i + 1 >= len(parts):
+            raise VcsError("saída de diff inesperada; varredura abortada")
+        name, fields = parts[i + 1], meta[1:].split()
+        i += 2
+        if len(fields) < 5:
+            raise VcsError("saída de diff inesperada; varredura abortada")
+        if fields[1] == "160000" or set(fields[3]) <= _ZERO:
+            continue
+        kinds = []
+        for k in security.scan_text(_git_env(repo, ["cat-file", "blob", fields[3]])):
+            if k not in kinds:
+                kinds.append(k)
+        hits += [(name, k) for k in kinds]
+    return hits
 
 
 def has_commits(repo):
-    return subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True).returncode == 0
+    return subprocess.run([*_GIT, repo,"rev-parse", "HEAD"], capture_output=True).returncode == 0
 
 
-def _git_env(repo, args, env=None, data=None):
+def _git_env(repo, args, env=None, data=None, strip=True):
+    """`strip=False` para saídas -z (listas de nomes): nomes de arquivo podem começar/terminar com espaço, e um
+    `.strip()` alteraria o primeiro/último nome (o arquivo deixaria de ser encontrado e escaparia da varredura)."""
     import os
-    r = subprocess.run(["git", "-C", repo, *args], input=data, capture_output=True, timeout=120,
-                       env={**os.environ, **(env or {})})
+    try:
+        r = subprocess.run([*_GIT, repo, *args], input=data, capture_output=True, timeout=120,
+                           env={**os.environ, **(env or {}), "GIT_NO_REPLACE_OBJECTS": "1"})
+    except subprocess.TimeoutExpired:   # a mensagem do TimeoutExpired cita o comando inteiro (com a URL do remoto)
+        raise VcsError(f"{redact_url('git ' + ' '.join(args))}: tempo esgotado") from None
     if r.returncode != 0:
-        raise VcsError(f"git {' '.join(args)}: {r.stderr.decode('utf-8', 'replace').strip()[:300]}")
-    return r.stdout.decode("utf-8", "replace").strip()
+        raise VcsError(f"{redact_url('git ' + ' '.join(args))}: "
+                       f"{redact_url(r.stderr.decode('utf-8', 'replace').strip())[:300]}")
+    out = r.stdout.decode("utf-8", "replace")
+    return out.strip() if strip else out
 
 
 def _blob_at(repo, rev, rel):
-    r = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "-q", f"{rev}:{rel}"], capture_output=True, text=True)
+    r = subprocess.run([*_GIT, repo,"rev-parse", "--verify", "-q", f"{rev}:{rel}"], capture_output=True, text=True)
     return r.stdout.strip() if r.returncode == 0 else None
 
 
 def _rev(repo, rev):
-    r = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "-q", f"{rev}^{{commit}}"], capture_output=True, text=True)
+    r = subprocess.run([*_GIT, repo,"rev-parse", "--verify", "-q", f"{rev}^{{commit}}"], capture_output=True, text=True)
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
 
 
 def _is_ancestor(repo, a, b):
-    return subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", a, b], capture_output=True).returncode == 0
+    return subprocess.run([*_GIT, repo,"merge-base", "--is-ancestor", a, b], capture_output=True).returncode == 0
+
+
+def push_target(repo, remote):
+    """URL de DESTINO efetiva do push (pushurl/pushInsteadOf), não a URL de leitura: é para lá que o push vai.
+    Nome de remoto -> `git remote get-url --push`; URL/caminho -> ele mesmo. Vários destinos ou indeterminado: None."""
+    if not remote or remote.startswith("-"):
+        return None
+    if not _is_remote(repo, remote):
+        return remote
+    r = subprocess.run([*_GIT, repo,"remote", "get-url", "--push", "--all", remote], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=60)
+    urls = [u.strip() for u in r.stdout.splitlines() if u.strip()] if r.returncode == 0 else []
+    if len(urls) != 1 or urls[0].startswith("-"):
+        return None
+    return urls[0]
 
 
 def remote_tip(repo, remote, b):
-    """SHA publicado de refs/heads/<b> no remoto (traz o objeto localmente) ou None se a branch não existe lá."""
+    """SHA publicado de refs/heads/<b> no DESTINO do push (traz o objeto localmente) ou None se a branch não existe
+    lá. Consulta a URL de push efetiva: com pushurl diferente, a URL de leitura é outro repositório e poderia anunciar
+    commits que o destino real ainda não tem (escondendo-os da varredura). Destino indeterminado: None (tudo pendente)."""
     if not remote or not git(repo, "remote", check=False):
         return None
-    line = git(repo, "ls-remote", remote, f"refs/heads/{b}", check=False)
+    url = push_target(repo, remote)
+    if not url:
+        return None
+    line = git(repo, "ls-remote", url, f"refs/heads/{b}", check=False)
     if not line:
         return None
     tip = line.split()[0]
-    git(repo, "fetch", "-q", remote, f"+refs/heads/{b}:refs/remotes/{remote}/{b}", check=False)
     if not _rev(repo, tip):
-        raise VcsError(f"não foi possível obter o commit publicado {tip[:10]} de {remote}/{b}")
+        git(repo, "fetch", "-q", "--no-write-fetch-head", url, f"refs/heads/{b}", check=False)
+        if not _rev(repo, tip):
+            git(repo, "fetch", "-q", url, f"refs/heads/{b}", check=False)   # git antigo sem --no-write-fetch-head
+    if not _rev(repo, tip):
+        raise VcsError(f"não foi possível obter o commit publicado {tip[:10]} de {redact_url(remote)}/{b}")
     return tip
 
 
@@ -197,28 +307,198 @@ import re as _re
 SENSITIVE_NAME = _re.compile(r"^(\.env(\..*)?|id_(rsa|dsa|ecdsa|ed25519).*|.*\.(pem|pfx|p12|key|jks|keystore)|\.(netrc|npmrc|pypirc)|credentials(\.(json|txt|ya?ml|xml|ini|toml|csv|cfg))?)$", _re.I)
 
 
+def scan_index(repo, pathspecs=None):
+    """Varre o conteúdo STAGED (blobs do índice), não a cópia de trabalho: é isso que o commit grava.
+    `pathspecs` limita aos caminhos dados (relativos ao repo). Retorna [(arquivo, tipo)] — nunca o valor.
+    FALHA FECHADA: erro do git levanta VcsError."""
+    args = ["diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=d"]
+    if pathspecs is not None:
+        if not pathspecs:
+            return []
+        args += ["--", *pathspecs]
+    names = [n for n in _git_env(repo, args, strip=False).split("\0") if n]
+    if not names:
+        return []
+    listing = _git_env(repo, ["ls-files", "-s", "-z", "--", *(f":(literal){n}" for n in names)], strip=False)
+    hits, seen = [], set()
+    for entry in listing.split("\0"):
+        if not entry:
+            continue
+        meta, sep, name = entry.partition("\t")
+        fields = meta.split()
+        if not sep or not name or len(fields) < 3:
+            raise VcsError("saída de ls-files inesperada; varredura abortada")
+        mode, blob = fields[0], fields[1]
+        seen.add(name)
+        if mode == "160000":                # submódulo: não há blob a varrer
+            continue
+        if set(blob) <= _ZERO:
+            raise VcsError(f"entrada do índice sem blob ({name}); varredura abortada")
+        data = _git_env(repo, ["cat-file", "blob", blob])
+        kinds = []
+        for k in security.scan_text(data):
+            if k not in kinds:
+                kinds.append(k)
+        hits += [(name, k) for k in kinds]
+    # FALHA FECHADA: todo arquivo staged precisa ter sido encontrado no índice e varrido; qualquer divergência entre
+    # a lista do diff e a do ls-files (nome não casado, entrada faltando) aborta em vez de aprovar sem examinar
+    missing = sorted(set(names) - seen)
+    if missing:
+        raise VcsError(f"{len(missing)} arquivo(s) staged não encontrado(s) no índice; varredura abortada")
+    return hits
+
+
+_DIFF_OPTS = ("--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--no-renames")
+
+
+def _scan_range(repo, a, b, hits):
+    """Varre cada arquivo criado/alterado de `a` para `b` pelo CONTEÚDO INTEIRO do blob em `b` (como scan_index),
+    não só pelas linhas adicionadas do diff: um segredo que se completa juntando linhas antigas e novas (ex.: chave
+    privada cujo cabeçalho já existia, atribuição partida entre linhas) só aparece no arquivo como um todo.
+    Também acusa nomes sensíveis (inclui binários e vazios). Saída --raw -z com SHAs completos e opções fixadas na
+    linha de comando: nomes não são citados e a configuração do repositório não altera a saída. FALHA FECHADA."""
+    raw = _git_env(repo, ["diff", "--raw", "-z", "--no-abbrev", "--diff-filter=d", *_DIFF_OPTS, a, b], strip=False)
+    parts = raw.split("\0")
+    i = 0
+    while i < len(parts):
+        meta = parts[i]
+        if not meta:
+            i += 1
+            continue
+        if not meta.startswith(":") or i + 1 >= len(parts):
+            raise VcsError("saída de diff inesperada; varredura abortada")
+        name = parts[i + 1]
+        i += 2
+        fields = meta[1:].split()
+        if len(fields) < 5:
+            raise VcsError("saída de diff inesperada; varredura abortada")
+        new_mode, new_blob = fields[1], fields[3]
+        if SENSITIVE_NAME.match(name.split("/")[-1]):
+            hits.append((name, "arquivo_sensivel"))
+        if new_mode == "160000" or set(new_blob) <= _ZERO:   # submódulo / sem blob: nada a varrer
+            continue
+        for kind in security.scan_text(_git_env(repo, ["cat-file", "blob", new_blob])):
+            hits.append((name, kind))
+
+
 def scan_pending(repo, remote="origin", rev="HEAD", work_branch=None):
-    """Varre TUDO o que seria publicado (linhas adicionadas desde a ref remota até `rev`; branch nova = tudo).
-    Retorna [(arquivo, tipo)] — nunca o valor."""
+    """Varre TUDO o que seria publicado: cada commit ainda não publicado (desde a ref remota até `rev`; branch nova =
+    toda a história), não só o diff líquido — segredo adicionado num commit intermediário e removido depois continua
+    no histórico publicado. Também varre as mensagens desses commits. Retorna [(arquivo, tipo)] — nunca o valor."""
     b = work_branch or branch(repo)
-    ref = f"{remote}/{b}"
-    if subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "-q", ref], capture_output=True).returncode == 0:
-        base = ref
+    empty = subprocess.run([*_GIT, repo,"hash-object", "-t", "tree", "--stdin"], input="", capture_output=True,
+                           text=True).stdout.strip()
+    # base = o que o remoto TEM AGORA (ls-remote), nunca a ref de rastreamento local (pode estar desatualizada, ex.:
+    # remoto reescrito/apagado). Sem resposta do remoto: tudo é tratado como pendente (falha fechada).
+    tip = remote_tip(repo, remote, b)
+    if tip:
+        base = tip
+        listing = git(repo, "rev-list", "--parents", rev, "--not", tip)
     else:                                   # branch nova: tudo é "pendente"; árvore vazia calculada pelo próprio git
-        base = subprocess.run(["git", "-C", repo, "hash-object", "-t", "tree", "--stdin"], input="", capture_output=True,
-                              text=True).stdout.strip()
+        base = empty
+        listing = git(repo, "rev-list", "--parents", rev)
+    if not empty:
+        raise VcsError("não foi possível calcular a árvore vazia; varredura abortada")
     # FALHA FECHADA: qualquer erro na varredura levanta VcsError e aborta a publicação (nunca "limpo por engano")
-    diff = git(repo, "diff", base, rev, "--unified=0", "--no-color", "--no-ext-diff")
-    hits, cur = [], "?"
-    for line in diff.splitlines():
-        if line.startswith("+++ b/"):
-            cur = line[6:]
-            if SENSITIVE_NAME.match(cur.split("/")[-1]):
-                hits.append((cur, "arquivo_sensivel"))
-        elif line.startswith("+") and not line.startswith("+++"):
-            for kind in security.scan_text(line[1:]):
-                hits.append((cur, kind))
+    hits = []
+    _scan_range(repo, base, rev, hits)
+    for row in listing.splitlines():
+        c, *parents = row.split()
+        _scan_range(repo, parents[0] if parents else empty, c, hits)
+        for kind in security.scan_text(git(repo, "log", "-1", "--format=%B", c)):
+            hits.append((f"<mensagem do commit {c[:10]}>", kind))
     return sorted(set(hits))
+
+
+_ZERO = set("0")
+
+
+def scan_push_refs(repo, lines, remote=None):
+    """Varre o que o `git push` vai de fato enviar, a partir das linhas que o git entrega ao hook pre-push na entrada
+    padrão ("<ref local> <sha local> <ref remota> <sha remoto>"), e não o HEAD/branch atual: `git push origin outra`
+    ou `git push origin <sha>:refs/heads/x` publicam commits que a cópia de trabalho não mostra. Cada commit novo é
+    varrido (conteúdo adicionado, nomes sensíveis e mensagem). Sem base conhecida, varre toda a história alcançável
+    que o remoto ainda não tem. FALHA FECHADA: linha malformada ou erro do git levanta VcsError."""
+    hits = []
+    empty = subprocess.run([*_GIT, repo,"hash-object", "-t", "tree", "--stdin"], input="", capture_output=True,
+                           text=True).stdout.strip()
+    if not empty:
+        raise VcsError("não foi possível calcular a árvore vazia; varredura abortada")
+    published = None                                 # calculado sob demanda (só para refs novas no remoto)
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) != 4:
+            raise VcsError("linha de push malformada; varredura abortada")
+        _lref, lsha, _rref, rsha = parts
+        if set(lsha) <= _ZERO:                       # remoção de ref remota: nada é enviado
+            continue
+        _scan_tag_chain(repo, lsha, hits)            # tag anotada: a mensagem da própria tag também é publicada
+        local = _rev(repo, lsha)
+        if not local:
+            raise VcsError("commit a publicar não encontrado; varredura abortada")
+        base = None if set(rsha) <= _ZERO else _rev(repo, rsha)
+        if base:
+            _scan_range(repo, base, local, hits)
+            listing = git(repo, "rev-list", "--parents", local, "--not", base)
+        else:
+            # ref nova no remoto: exclui só o que o remoto TEM AGORA (ls-remote), nunca as refs remotas locais
+            # (`--remotes=`), que podem estar desatualizadas e esconder commits não publicados
+            if published is None:
+                published = _published_commits(repo, remote)
+            listing = git(repo, "rev-list", "--parents", local, *(["--not", *published] if published else []))
+        for row in listing.splitlines():
+            c, *parents = row.split()
+            _scan_range(repo, parents[0] if parents else empty, c, hits)
+            for kind in security.scan_text(git(repo, "log", "-1", "--format=%B", c)):
+                hits.append((f"<mensagem do commit {c[:10]}>", kind))
+    return sorted(set(hits))
+
+
+def _scan_tag_chain(repo, sha, hits):
+    """Varre o conteúdo de cada objeto tag (mensagem, nome, autor) da cadeia que começa em `sha` (tag de tag...).
+    Commit/outro tipo: nada a fazer aqui. FALHA FECHADA: erro do git ou cadeia anômala levanta VcsError."""
+    seen = set()
+    while True:
+        kind = _git_env(repo, ["cat-file", "-t", sha])
+        if kind != "tag":
+            return
+        if sha in seen or len(seen) > 64:
+            raise VcsError("cadeia de tags anômala; varredura abortada")
+        seen.add(sha)
+        body = _git_env(repo, ["cat-file", "tag", sha], strip=False)
+        for k in security.scan_text(body):
+            hits.append((f"<mensagem da tag {sha[:10]}>", k))
+        target = next((ln[7:].strip() for ln in body.split("\n") if ln.startswith("object ")), None)
+        if not target:
+            raise VcsError("tag sem objeto alvo; varredura abortada")
+        sha = target
+
+
+def _is_remote(repo, name):
+    return name in git(repo, "remote", check=False).split()
+
+
+def _published_commits(repo, remote):
+    """Commits que o remoto anuncia AGORA (ls-remote) e que existem localmente. Sem remoto ou sem resposta: [] —
+    nada é excluído e toda a história alcançável é varrida (falha fechada). `remote` deve ser a URL de destino do
+    push (o "$2" do pre-push); um nome de remoto é consultado pela URL de push efetiva (pushurl/insteadOf)."""
+    remote = push_target(repo, remote)
+    if not remote:
+        return []                                   # vários destinos ou indeterminado: nada é excluído
+    r = subprocess.run([*_GIT, repo,"ls-remote", remote], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=120)
+    if r.returncode != 0:
+        return []
+    out = []
+    for row in r.stdout.splitlines():
+        sha = row.split("\t")[0].strip()
+        c = _rev(repo, sha) if sha and not set(sha) <= _ZERO else None
+        if c and c not in out:
+            out.append(c)
+    return out
 
 
 def install_hooks(repo, motor_root, py):
@@ -227,7 +507,9 @@ def install_hooks(repo, motor_root, py):
     hd = os.path.join(repo, ".git", "hooks")
     os.makedirs(hd, exist_ok=True)
     root, exe = motor_root.replace(chr(92), "/"), py.replace(chr(92), "/")
-    for name, flag in (("pre-commit", "--staged"), ("pre-push", "--pending")):
+    # pre-push recebe "$1"=nome do remoto e "$2"=URL de DESTINO efetiva (pushurl, se configurada). A consulta do que já
+    # está publicado usa "$2": consultar pelo nome usaria a URL de leitura, que pode ser outro repositório.
+    for name, flag in (("pre-commit", "--staged"), ("pre-push", "--pending \"$2\"")):
         with open(os.path.join(hd, name), "w", newline="\n") as fh:
             fh.write(f"#!/bin/sh\nPYTHONPATH='{root}' '{exe}' -m motor.cli scan {flag} || exit 1\n")
     return ["pre-commit", "pre-push"]
@@ -243,20 +525,23 @@ def push_and_confirm(repo, remote="origin", sha=None, work_branch=None):
         b = work_branch or branch(repo)
         if b in PROTECTED:
             return False, "publicação direta na branch principal é proibida"
+        target = push_target(repo, remote)
+        if not target:
+            return False, "destino de push indeterminado (vários pushurl ou nenhum); push abortado por segurança"
         local = git(repo, "rev-parse", "--verify", f"{sha or 'HEAD'}^{{commit}}")
         hits = scan_pending(repo, remote, local, work_branch=b)
     except (VcsError, subprocess.TimeoutExpired) as e:
-        return False, f"varredura de segredos falhou ({e}); push abortado por segurança"
+        return False, f"varredura de segredos falhou ({redact_url(e)}); push abortado por segurança"
     if hits:
         return False, f"segredo detectado no que seria publicado: {[h[0] + ':' + h[1] for h in hits]}; push abortado"
     try:
         git(repo, "push", remote, f"{local}:refs/heads/{b}")
         git(repo, "fetch", "-q", remote, f"+refs/heads/{b}:refs/remotes/{remote}/{b}", check=False)
         git(repo, "branch", f"--set-upstream-to={remote}/{b}", b, check=False)
-        remote_line = git(repo, "ls-remote", remote, f"refs/heads/{b}")
+        remote_line = git(repo, "ls-remote", target, f"refs/heads/{b}")   # confere no destino real do push
         rh = remote_line.split()[0] if remote_line else ""
     except (VcsError, subprocess.TimeoutExpired) as e:
-        return False, f"falha de publicação: {e}"
+        return False, f"falha de publicação: {redact_url(e)}"
     return (rh == local), f"local={local[:10]} remoto={rh[:10]}"
 
 

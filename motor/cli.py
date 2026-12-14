@@ -61,8 +61,17 @@ def _may_have_remote(work):
     return bool(r.stdout.strip())
 
 
+class _Parser(argparse.ArgumentParser):
+    """Erros de interpretação citam os argumentos recebidos; o hook pre-push passa a URL do remoto como argumento,
+    então toda mensagem de erro passa pela mesma limpeza de credenciais de `motor/vcs.py`."""
+
+    def error(self, message):
+        from .vcs import redact_url
+        super().error(redact_url(message))
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser("motor")
+    ap = _Parser("motor")
     ap.add_argument("cmd", choices=["mission", "run", "status", "audit", "pause", "resume", "adapters", "serve", "doctor", "daemon", "detect", "scan", "hooks", "deps", "guard-xml", "activity", "release", "authz"])
     ap.add_argument("arg", nargs="?"); ap.add_argument("rest", nargs="?")
     ap.add_argument("--db", default=os.environ.get("MOTOR_DB", os.path.join(ROOT, "state", "motor.db")))
@@ -73,7 +82,8 @@ def main(argv=None):
     a, extras = ap.parse_known_args(argv)
     revoking = a.cmd == "authz" and a.arg == "revoke"
     if extras and not (revoking and a.rest is None and len(extras) == 1):
-        ap.error("unrecognized arguments: " + " ".join(extras))
+        from .vcs import redact_url
+        ap.error(redact_url("unrecognized arguments: " + " ".join(extras)))
     if revoking:
         try:
             rid = int(a.rest or "")
@@ -83,13 +93,28 @@ def main(argv=None):
             print("erro: o id da autorização deve ser um número inteiro positivo; nada foi revogado", file=sys.stderr)
             return 2
     if a.cmd == "scan":          # usado pelos hooks do git: rápido, sem abrir banco nem adaptadores
+        import subprocess
         from . import security, vcs
         repo = os.getcwd()
         if a.pending:
-            hits = vcs.scan_pending(repo)
-        else:
-            staged = [os.path.join(repo, p) for p in vcs.git(repo, "diff", "--cached", "--name-only").splitlines()]
-            hits = security.scan_tree(repo, only=[p for p in staged if os.path.isfile(p)])
+            # pre-push: o git informa na entrada padrão as refs/SHAs que serão enviados; varre esses commits
+            lines = [] if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read().splitlines()
+            try:
+                if any(ln.strip() for ln in lines):
+                    hits = vcs.scan_push_refs(repo, lines, a.arg or None)
+                else:
+                    hits = vcs.scan_pending(repo)
+            except (vcs.VcsError, subprocess.TimeoutExpired) as e:
+                print(f"varredura de segredos falhou ({type(e).__name__}: {vcs.redact_url(e)}); push abortado por segurança",
+                      file=sys.stderr)
+                return 1
+        else:                    # conteúdo staged (índice), que é o que o commit grava — não a cópia de trabalho
+            try:
+                hits = vcs.scan_index(repo)
+            except (vcs.VcsError, subprocess.TimeoutExpired) as e:
+                print(f"varredura de segredos falhou ({type(e).__name__}: {vcs.redact_url(e)}); commit abortado por segurança",
+                      file=sys.stderr)
+                return 1
         for f, k in hits:
             print(f"SEGREDO DETECTADO: {f} ({k})", file=sys.stderr)
         return 1 if hits else 0
