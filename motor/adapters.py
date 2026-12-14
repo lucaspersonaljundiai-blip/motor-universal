@@ -26,16 +26,46 @@ class Result:
 
 
 def kill_tree(proc):
+    """Derruba a árvore; se o taskkill falhar (código != 0 ou exceção), tenta TerminateProcess/kill direto."""
     try:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=15)
-        else:
-            proc.kill()
+            r = subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=15)
+            if r.returncode == 0:
+                return
+        proc.kill()
     except Exception:
         try:
             proc.kill()
         except Exception:
             pass
+
+
+def _abort_unisolated(proc, job):
+    """Processo criado suspenso que não pôde ser preso ao job: encerra-o (ainda sem ter executado nada) e confirma
+    a morte. Retorna True se o encerramento foi confirmado."""
+    if job is not None:
+        job.terminate()
+    dead = False
+    for _ in range(5):
+        try:
+            proc.kill()                     # TerminateProcess: funciona com o processo suspenso
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=2)
+        except Exception:
+            kill_tree(proc)
+        if proc.poll() is not None:
+            dead = True
+            break
+    if job is not None:
+        job.close()
+    for s in (proc.stdin, proc.stdout, proc.stderr):
+        try:
+            s.close()
+        except Exception:
+            pass
+    return dead
 
 
 def kill_pid_tree(pid):
@@ -73,14 +103,34 @@ def run_monitored(argv, cwd, env, stdin_text=None, timeout=600, on_activity=None
     """Executa subprocesso emitindo sinais de atividade por linha de saída.
     should_stop() -> str|None permite ao watchdog abortar (stall/cancel)."""
     t0 = time.time()
-    try:
-        proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", shell=shell)
-    except (OSError, ValueError) as e:
-        return Result(False, f"falha ao iniciar: {e}", seconds=0, returncode=None)
     job = sandbox.JobObject(ISOLATE["max_processes"], ISOLATE["max_memory_mb"]) if ISOLATE.get("enabled") else None
-    if job is not None:
-        job.assign(proc)            # executor e todos os descendentes: kill-on-close, limite de processos e memória
+    isolate = job is not None and sandbox.IS_NT
+    if isolate and not job.active:
+        # sem limitador não há execução: o job é criado ANTES do processo
+        return Result(False, "falha ao criar o limitador de processos (Job Object): execução abortada",
+                      seconds=time.time() - t0, killed="isolation", returncode=None)
+    try:
+        # com isolamento, o processo nasce SUSPENSO: não executa nada antes de estar preso ao job
+        proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", shell=shell,
+                                creationflags=sandbox.CREATE_SUSPENDED if isolate else 0)
+    except (OSError, ValueError) as e:
+        if job is not None:
+            job.close()
+        return Result(False, f"falha ao iniciar: {e}", seconds=0, returncode=None)
+    if isolate:
+        try:
+            assigned = bool(job.assign(proc))
+        except Exception:
+            assigned = False
+        if not assigned or not sandbox.resume(proc):
+            # executor e descendentes devem estar no job (kill-on-close, limite de processos e memória); sem isso não roda
+            dead = _abort_unisolated(proc, job)
+            what = "prender o executor ao" if not assigned else "retomar o executor no"
+            msg = f"falha ao {what} limitador de processos (Job Object): execução abortada"
+            if not dead:
+                msg += "; ATENÇÃO: encerramento do processo não confirmado"
+            return Result(False, msg, seconds=time.time() - t0, killed="isolation", returncode=proc.returncode)
     if on_start:
         on_start(proc.pid)
     chunks: list[str] = []

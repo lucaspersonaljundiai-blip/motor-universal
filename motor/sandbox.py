@@ -52,8 +52,22 @@ if IS_NT:
     _k32.OpenProcess.restype = wt.HANDLE
     _k32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
     _k32.GetProcessTimes.argtypes = [wt.HANDLE] + [ctypes.POINTER(wt.FILETIME)] * 4
+    _ntdll = ctypes.WinDLL("ntdll")
+    _ntdll.NtResumeProcess.argtypes = [wt.HANDLE]
+    _ntdll.NtResumeProcess.restype = ctypes.c_long
 
 LIMIT_ACTIVE_PROCESS, LIMIT_JOB_MEMORY, LIMIT_KILL_ON_CLOSE = 0x8, 0x200, 0x2000
+CREATE_SUSPENDED = 0x4
+
+
+def resume(popen):
+    """Retoma um processo criado com CREATE_SUSPENDED (só depois de preso ao job). False se não conseguir."""
+    if not IS_NT:
+        return True
+    try:
+        return _ntdll.NtResumeProcess(int(popen._handle)) >= 0
+    except (OSError, AttributeError, TypeError, ValueError):
+        return False
 
 
 def proc_ctime(pid):
