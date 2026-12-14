@@ -1,0 +1,105 @@
+{
+ "title": "Fila da auditoria: separacao, protecao, releases e processos",
+ "requirements": [
+  {
+   "key": "SEGUIR",
+   "text": "Motor pega a proxima missao da fila sozinho"
+  },
+  {
+   "key": "SEPARA",
+   "text": "Auditor ve somente as mudancas da tarefa"
+  },
+  {
+   "key": "PROTEGE",
+   "text": "Protecao de testes e cumulativa"
+  },
+  {
+   "key": "LISTA",
+   "text": "Lista de versoes ruins nunca e sobrescrita se ilegivel"
+  },
+  {
+   "key": "PRENDE",
+   "text": "Programa nao roda solto se o limitador falhar"
+  }
+ ],
+ "tasks": [
+  {
+   "key": "SEGUIR",
+   "title": "Motor pega a proxima missao da fila sozinho",
+   "prompt": "Em motor/engine.py e motor/cli.py: quando nenhuma missao ativa tiver tarefa por concluir, o motor carrega o proximo arquivo *.json (ordem de nome) da pasta cfg['queue_dir'] que ainda nao virou missao, usando planner.create_mission; cada arquivo vira missao uma unica vez. Pausado ou em emergencia nao carrega nada; arquivo invalido vira ocorrencia e nao derruba o motor. Sem queue_dir, comportamento atual. No motor/cli.py o padrao e state/fila do projeto. O limite de gasto continua valendo. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Nao enfraqueca nenhuma protecao. Preserve a quebra de linha dos arquivos. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_next_mission && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 1200,
+   "allowed_paths": [
+    "motor/engine.py",
+    "motor/cli.py"
+   ],
+   "prio": 0,
+   "deps": [],
+   "reqs": [
+    "SEGUIR"
+   ]
+  },
+  {
+   "key": "SEPARA",
+   "title": "Auditor ve somente as mudancas da tarefa",
+   "prompt": "Em motor/engine.py e motor/sandbox.py: a auditoria roda numa copia descartavel com o conteudo ja gravado (HEAD) mais os arquivos DESTA tarefa, sem sobras nao gravadas de outras. A deteccao de auditor que altera arquivos continua valendo. Sem versionamento, comportamento atual. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Nao enfraqueca nenhuma protecao. Preserve a quebra de linha dos arquivos. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_audit_sees_only_task && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 1200,
+   "allowed_paths": [
+    "motor/engine.py",
+    "motor/sandbox.py"
+   ],
+   "prio": 1,
+   "deps": [],
+   "reqs": [
+    "SEPARA"
+   ]
+  },
+  {
+   "key": "PROTEGE",
+   "title": "Protecao de testes e cumulativa",
+   "prompt": "Em motor/engine.py: a lista 'protected' da tarefa apenas acrescenta aos padroes protected_globs do motor, nunca substitui. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Nao enfraqueca nenhuma protecao. Preserve a quebra de linha dos arquivos. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_protected_cumulative && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 1200,
+   "allowed_paths": [
+    "motor/engine.py"
+   ],
+   "prio": 2,
+   "deps": [],
+   "reqs": [
+    "PROTEGE"
+   ]
+  },
+  {
+   "key": "LISTA",
+   "title": "Lista de versoes ruins nunca e sobrescrita se ilegivel",
+   "prompt": "Em motor/release.py: rollback nao regrava BAD quando ele existe e nao pode ser lido; preserva o arquivo e nao troca de versao. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Nao enfraqueca nenhuma protecao. Preserve a quebra de linha dos arquivos. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_bad_list_preserved && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 1200,
+   "allowed_paths": [
+    "motor/release.py"
+   ],
+   "prio": 3,
+   "deps": [],
+   "reqs": [
+    "LISTA"
+   ]
+  },
+  {
+   "key": "PRENDE",
+   "title": "Programa nao roda solto se o limitador falhar",
+   "prompt": "Em motor/adapters.py (e motor/sandbox.py se precisar): com isolamento ligado no Windows, se criar ou associar o Job Object falhar, encerrar o processo e devolver falha. Os testes em acceptance/ e tests/ ja existem e NAO podem ser alterados. Nao enfraqueca nenhuma protecao. Preserve a quebra de linha dos arquivos. Ao terminar responda apenas: FEITO",
+   "test_cmd": "py -m unittest acceptance.test_job_required && py -W ignore -m unittest discover -s tests -t .",
+   "test_timeout": 1200,
+   "allowed_paths": [
+    "motor/adapters.py",
+    "motor/sandbox.py"
+   ],
+   "prio": 4,
+   "deps": [],
+   "reqs": [
+    "PRENDE"
+   ]
+  }
+ ]
+}
