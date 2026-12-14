@@ -46,6 +46,10 @@ class Engine:
             return "pausado"          # só Lucas retoma; nenhum mecanismo automático escreve paused=0
         return None
 
+    def _halt_signal(self):
+        """should_stop de testes/auditoria: pausa/emergência interrompe na hora o processo em execução."""
+        return "cancel" if self.halted() else None
+
     def integrity_ok(self):
         if self.manifest is None:
             return True
@@ -406,6 +410,11 @@ class Engine:
         if not problems:
             with self._alive(task["id"]):
                 test_out, test_ok = self._run_tests(spec, mon)
+            if not test_ok and self.halted():       # testes interrompidos por pausa/emergência: não penaliza
+                watchdog.checkpoint(self.db, task["id"], note="testes interrompidos por controle humano",
+                                    output=(test_out or out)[-2000:], ws_hash=ws_hash)
+                watchdog.release(self.db, task["id"], self.owner, "ready")
+                return "interrompida"
             if not test_ok:
                 problems.append("testes reprovados")
         fp = fingerprint("\n".join(problems) + "\n" + (test_out or out))
@@ -450,7 +459,7 @@ class Engine:
             if log:         # acompanhamento ao vivo: um nome de teste por linha; o resultado é o mesmo
                 cmd = re.sub(r"-m unittest (discover )?(?!-v)", r"-m unittest \1-v ", cmd)
             r = run_monitored(cmd, copy.path, security.clean_env(), None, spec.get("test_timeout", 600),
-                              mon.on_activity, None, shell=True, log=log)
+                              mon.on_activity, self._halt_signal, shell=True, log=log)
         finally:
             copy.cleanup()
         return security.redact(r.output), r.ok
@@ -503,6 +512,11 @@ class Engine:
         return c[0]
 
     def _audit_stage(self, task, retry=False):
+        # pausa/emergência acionada durante os testes: a auditoria não começa; a tarefa fica em 'awaiting_audit'
+        h = self.halted()
+        if h:
+            self.db.event("audit_halted", task["id"], motivo=h)
+            return h
         aud = self.pick_auditor(task)
         if aud is None:
             issues.open_issue(self.db, "PENDENCIA", f"Auditoria independente indisponível para {task['key']}; aprovação mantida pendente",
@@ -540,8 +554,15 @@ class Engine:
                   "Primeira linha OBRIGATÓRIA: 'VEREDITO: APROVADO' ou 'VEREDITO: REPROVADO', depois as justificativas.")
         h0, hw0 = security.tree_hash(adir), security.tree_hash(self.workdir)
         with self._alive():
-            res = aud.run(prompt, adir, security.clean_env(), self.cfg.get("audit_timeout", 900), None, None, mode="audit")
+            res = aud.run(prompt, adir, security.clean_env(), self.cfg.get("audit_timeout", 900), None, self._halt_signal,
+                          mode="audit")
         self.budget.record(task["id"], aud.name, res.cost, res.seconds)
+        if res.killed == "cancel" or (not res.ok and self.halted()):
+            # pausa/emergência durante a auditoria: auditor interrompido, sem veredito; refeita após liberação
+            if task["state"] != "awaiting_audit":
+                self.db.update("tasks", task["id"], state="awaiting_audit")
+            self.db.event("audit_halted", task["id"], motivo=self.halted() or "interrompida", etapa="auditoria")
+            return self.halted() or "interrompida"
         notes = security.redact(res.output)
         if not res.ok and states.is_quota(notes):
             self._mark_unavailable(aud.name, notes.strip()[-200:])

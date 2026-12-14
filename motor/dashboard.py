@@ -54,7 +54,7 @@ PAGE = """<!doctype html><meta charset=utf-8><title>Motor Universal</title>
 button{padding:8px 14px;margin:4px}.e{background:#c00;color:#fff}</style>
 <h1>Motor Universal</h1><div id=c>
 <button data-a="pause">Pausar</button><button data-a="resume">Retomar</button>
-<button class=e data-a="emergency">EMERGÊNCIA</button></div>
+<button class=e data-a="emergency">EMERGÊNCIA</button><button id=ce>Encerrar emergência</button></div>
 <div id=m role=alert></div><h3>Autorizações pendentes</h3><div id=ap></div><pre id=s>carregando…</pre>
 <script>const T=new URLSearchParams(location.search).get('token')||'';history.replaceState(null,'',location.pathname);let A='',seen='',timer=0;
 const say=t=>{document.getElementById('m').textContent=t};
@@ -67,7 +67,8 @@ const d=await r.json();document.getElementById('s').textContent=JSON.stringify(d
 const now=JSON.stringify(d.autorizacoes_pendentes);if(now===seen)return;seen=now;
 const box=document.getElementById('ap');box.textContent='';for(const x of d.autorizacoes_pendentes){const p=document.createElement('div');p.textContent='#'+x.id+' ['+x.kind+'] '+x.descr+' ';
 for(const [lab,act] of [['Aprovar','approve'],['Rejeitar','reject']]){const b=document.createElement('button');b.textContent=lab;b.addEventListener('click',()=>post('/api/'+act+'?id='+x.id));p.appendChild(b)}box.appendChild(p)}}
-document.querySelectorAll('button[data-a]').forEach(b=>b.addEventListener('click',()=>post('/api/'+b.dataset.a)));timer=setInterval(l,5000);l()</script>"""
+document.querySelectorAll('button[data-a]').forEach(b=>b.addEventListener('click',()=>post('/api/'+b.dataset.a)));
+document.getElementById('ce').addEventListener('click',()=>{if(confirm('Encerrar a emergência? A pausa continua até Retomar.'))post('/api/clear-emergency?confirm=ENCERRAR-EMERGENCIA')});timer=setInterval(l,5000);l()</script>"""
 
 
 def make_server(db, registry=None, port=8765, token=None, policy_path=None, admin_token=None, ttl=8 * 3600,
@@ -185,8 +186,14 @@ def make_server(db, registry=None, port=8765, token=None, policy_path=None, admi
                     return self._send(400, json.dumps({"erro": str(e)[:200]}))
                 return self._send(200, '{"ok":true}')
             if p == "/api/pause": db.set_ctl("paused", "1")
-            elif p == "/api/resume": db.set_ctl("paused", "0"); db.set_ctl("emergency", "0")
+            elif p == "/api/resume":
+                # retomar limpa SOMENTE a pausa: emergência exige ação própria e confirmação explícita
+                db.set_ctl("paused", "0")
             elif p == "/api/emergency": db.set_ctl("emergency", "1"); db.set_ctl("paused", "1")
+            elif p == "/api/clear-emergency":
+                if (q.get("confirm") or [""])[0] != "ENCERRAR-EMERGENCIA":
+                    return self._send(400, '{"erro":"confirmacao explicita exigida para encerrar a emergencia"}')
+                db.set_ctl("emergency", "0")          # a pausa continua: retomar é outra ação humana
             else: return self._send(404, "{}")
             db.event("human_control", None, action=p)
             self._send(200, '{"ok":true}')
