@@ -60,6 +60,17 @@ if __name__ == "__main__":
 
 
 class PreparoTests(unittest.TestCase):
+    def test_criteria_never_ask_for_report_or_new_test(self):
+        # OC30 gastou 4 tentativas: o criterio pedia relatorio fora do escopo e teste novo (protegido)
+        tmp = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, tmp, True)
+        db = Db(os.path.join(tmp, "m.db")); self.addCleanup(db.close)
+        i = issues.open_issue(db, "ERRO", "achado x", "critica", owner="motor", fingerprint="e",
+                              criteria="Correcao com teste que reproduz o cenario; relatorio em auditoria-motor/a.md")
+        prompt = backlog.missao_de(db.one("SELECT * FROM issues WHERE id=?", (i,)))["tasks"][0]["prompt"]
+        self.assertNotIn("auditoria-motor", prompt)
+        self.assertIn("nao crie arquivos de teste", prompt)
+        self.assertEqual(backlog.criterio_do_motor("Ajustar X"), "Ajustar X")
+
     def test_cited_files_go_into_the_prompt(self):
         m = backlog.missao_de({"id": 9, "descr": "falha em motor/adapters.py e motor/adapters.py", "criteria": "x"})
         self.assertIn("Comece por: motor/adapters.py.", m["tasks"][0]["prompt"])

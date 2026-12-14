@@ -50,10 +50,33 @@ def arquivos_citados(texto):
     return vistos
 
 
+FORMATO = 2   # muda quando o jeito de montar a missao muda: a lista e refeita na hora
+
+
+def criterio_do_motor(criterio):
+    """O criterio da ocorrencia como o motor consegue cumprir: relatorio da auditoria e referencia externa (fora do
+    projeto e fora do escopo) e teste novo e protegido (fica para a revisao humana, como teste de aceite)."""
+    partes, pede_teste = [], False
+    for p in re.split(r"[;\n]", criterio or ""):
+        p = p.strip().rstrip(".")
+        if not p or re.search(r"relat[oó]rio|auditoria-motor/", p, re.I):
+            continue
+        if re.search(r"\bteste", p, re.I):
+            pede_teste = True
+            p = re.sub(r",?\s*com teste\b:?", "", p, flags=re.I).strip(" ,:")
+            if re.match(r"(corre[cç][aã]o (com )?)?(teste|que reproduz)|cada item corrigido$|corre[cç][aã]o$", p, re.I):
+                continue          # so pedia o teste
+        partes.append(p)
+    if pede_teste:
+        partes.append("o teste que reproduz o cenario e escrito por fora, como teste de aceite: se existir em "
+                      "acceptance/, precisa passar; nao crie arquivos de teste")
+    return "; ".join(partes) or "-"
+
+
 def missao_de(r):
     key = f"OC{r['id']}"
     citados = arquivos_citados(r["descr"])
-    prompt = (f"Corrigir a ocorrencia {r['id']} do motor: {r['descr']}\nCriterio de pronto: {r['criteria'] or '-'}."
+    prompt = (f"Corrigir a ocorrencia {r['id']} do motor: {r['descr']}\nCriterio de pronto: {criterio_do_motor(r['criteria'])}."
               + (f"\nComece por: {', '.join(citados)}." if citados else "") + REGRAS)
     task = {"key": key, "title": f"Ocorrencia {r['id']}: {r['descr'][:70]}", "prompt": prompt,
             "test_cmd": "py -W ignore -m unittest discover -s tests -t .", "test_timeout": 1200,
@@ -65,7 +88,7 @@ def missao_de(r):
 def refazer(db, fila):
     """Regrava a pasta da fila se as ocorrências mudaram. Devolve True se refez."""
     lista = candidatas(db)
-    assinatura = hashlib.sha256(json.dumps([(r["id"], r["severity"], r["descr"]) for r in lista]).encode()).hexdigest()
+    assinatura = hashlib.sha256(json.dumps([FORMATO] + [(r["id"], r["severity"], r["descr"], r["criteria"]) for r in lista]).encode()).hexdigest()
     os.makedirs(fila, exist_ok=True)
     marca = os.path.join(fila, ".assinatura")
     try:
