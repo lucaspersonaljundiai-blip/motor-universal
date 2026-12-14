@@ -339,11 +339,13 @@ class Engine:
         if sbx:
             interrupted = res.killed in ("cancel", "permissao", "autenticacao") or states.is_quota(res.output)
             applied, rejected = ([], {}) if interrupted else sbx.sync_back(self.workdir, prot_globs, spec.get("allowed_paths", []),
-                                                                         extra_immut)
+                                                                         extra_immut, atomic=True)
             sbx.cleanup()
-            if applied:
+            # reversão incompleta: o arquivo pode ter ficado com conteúdo da tentativa; entra nos arquivos da tarefa
+            touched = set(applied) | {k for k, v in rejected.items() if v == "reversao"}
+            if touched:
                 old = set(json.loads(self.db.get_ctl(f"files:{task['id']}") or "[]"))
-                self.db.set_ctl(f"files:{task['id']}", json.dumps(sorted(old | set(applied))))
+                self.db.set_ctl(f"files:{task['id']}", json.dumps(sorted(old | touched)))
             self.db.event("sync_back", task["id"], aplicados=len(applied), rejeitados=rejected)
         after = security.file_hashes(self.workdir)
         if not sbx:                 # sem cópia: os arquivos desta tarefa são os que mudaram no projeto durante a execução
@@ -360,7 +362,10 @@ class Engine:
                               task["id"], fingerprint=f"guard-{task['id']}-{'-'.join(bad)}"[:200], owner="lucas")
         for why, label in (("imutavel", "arquivos protegidos/testes alterados"), ("protegido", "arquivos protegidos/testes alterados"),
                            ("escopo", "alterações fora do escopo"), ("segredo", "possível segredo no workspace"),
-                           ("caminho", "caminho fora do projeto"), ("link", "link simbólico rejeitado")):
+                           ("caminho", "caminho fora do projeto"), ("link", "link simbólico rejeitado"),
+                           ("concorrente", "edição concorrente no projeto (não sobrescrita; nada aplicado)"),
+                           ("falha", "falha ao aplicar no projeto (nada aplicado)"),
+                           ("reversao", "reversão incompleta no projeto (verificar arquivos)")):
             names = sorted(k for k, v in rejected.items() if v == why)
             if names:
                 problems.append(f"{label}: {names}")
