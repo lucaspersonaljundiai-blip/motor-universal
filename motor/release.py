@@ -119,8 +119,15 @@ def rollback(state_dir, why=""):
     """Volta CURRENT para a release anterior ÍNTEGRA e marca a atual como ruim. Devolve (short, path) ou (None, None)."""
     cur = _read(state_dir, "CURRENT"); prev = _read(state_dir, "PREVIOUS")
     try:
-        if cur:                                    # BAD corrompido é regravado com a release atual marcada
-            _write(state_dir, "BAD", ",".join(filter(None, [_read(state_dir, "BAD"), cur])))
+        with open(os.path.join(state_dir, "releases", "BAD"), encoding="utf-8") as fh:
+            bad_list = fh.read().strip() or None
+    except FileNotFoundError:
+        bad_list = None
+    except (OSError, ValueError):                  # BAD existe mas é ilegível: preserva o histórico, sem rollback
+        return None, None
+    try:
+        if cur:                                    # marca a release atual como ruim, mantendo as já marcadas
+            _write(state_dir, "BAD", ",".join(filter(None, [bad_list, cur])))
         if not prev or verify(state_dir, prev):
             return None, None
         _write(state_dir, "CURRENT", prev); _write(state_dir, "PREVIOUS", "")
