@@ -51,5 +51,16 @@ class ScanReplaceAndUrlTests(unittest.TestCase):
         self.assertNotIn(SENHA, erro)
 
 
+class VcsErrorIsAlwaysCleanTests(unittest.TestCase):
+    def test_vcs_error_never_carries_the_password_of_a_url(self):
+        # o motor monta mensagens com o nome/endereco do remoto (ex.: "commit publicado ... de {remote}/{b}") e as
+        # grava em ocorrencias e eventos: o proprio VcsError precisa sair limpo, venha a URL de onde vier
+        url = "https://" + "usuario" + ":" + SENHA + "@exemplo.invalid/repo.git"
+        for texto in (f"nao foi possivel obter o commit publicado abc de {url}/motor/work",
+                      f"git push {url}: fatal: falhou"):
+            self.assertNotIn(SENHA, str(vcs.VcsError(texto)))
+            self.assertNotIn(SENHA, repr(vcs.VcsError(texto)))
+
+
 if __name__ == "__main__":
     unittest.main()
