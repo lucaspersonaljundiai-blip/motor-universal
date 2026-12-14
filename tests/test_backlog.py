@@ -33,10 +33,12 @@ class BacklogTests(unittest.TestCase):
         mid = backlog.carregar_proxima(self.db, self.fila)
         self.assertIsNotNone(mid)
         self.assertEqual(self.db.one("SELECT state FROM issues WHERE id=?", (self.critica,))["state"], "in_progress")
-        self.assertIsNone(backlog.carregar_proxima(self.db, self.fila))   # tarefa por concluir: espera
-        backlog.refazer(self.db, self.fila)
-        self.assertEqual(self.arquivos(), [f"001-oc{self.media}.json"])
-        spec = json.loads(self.db.one("SELECT spec FROM tasks")["spec"])
+        self.assertEqual(self.arquivos(), [f"002-oc{self.media}.json"])   # saiu da espera
+        segunda = backlog.carregar_proxima(self.db, self.fila)           # embreagem dupla: a próxima já engatada
+        self.assertIsNotNone(segunda)
+        self.assertIsNone(backlog.carregar_proxima(self.db, self.fila))   # só uma engatada além da atual
+        self.assertIn("ENGATADAS", open(os.path.join(self.fila, "LISTA.txt"), encoding="utf-8").read())
+        spec = json.loads(self.db.one("SELECT spec FROM tasks ORDER BY id")["spec"])
         self.assertEqual(spec["issues"], [self.critica])
 
     def test_pause_loads_nothing(self):
@@ -46,7 +48,7 @@ class BacklogTests(unittest.TestCase):
 
     def test_done_task_with_commit_resolves_the_issue(self):
         backlog.refazer(self.db, self.fila); backlog.carregar_proxima(self.db, self.fila)
-        t = self.db.one("SELECT id FROM tasks")["id"]
+        t = self.db.one("SELECT id FROM tasks ORDER BY id")["id"]
         self.db.update("tasks", t, state="done")
         issues.add_evidence(self.db, "commit", "sha=abc publicacao=True", t)
         backlog.fechar_resolvidas(self.db)
@@ -55,3 +57,9 @@ class BacklogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PreparoTests(unittest.TestCase):
+    def test_cited_files_go_into_the_prompt(self):
+        m = backlog.missao_de({"id": 9, "descr": "falha em motor/adapters.py e motor/adapters.py", "criteria": "x"})
+        self.assertIn("Comece por: motor/adapters.py.", m["tasks"][0]["prompt"])

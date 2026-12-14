@@ -1,10 +1,11 @@
-"""Lista de espera: transforma o mapa e as ocorrências abertas em missões na pasta da fila, em ordem de gravidade.
+"""Lista de espera (embreagem dupla): a próxima missão fica preparada e já carregada antes de a atual acabar,
+para o motor trocar de tarefa no mesmo instante. Transforma o mapa e as ocorrências abertas em missões na pasta da fila, em ordem de gravidade.
 A lista é refeita sempre que o conjunto de ocorrências muda. Cada missão leva a marca 'origem' para nunca ser
 carregada duas vezes, e as ocorrências que ela cobre ficam 'in_progress' enquanto há tarefa por concluir.
 
 Uso: py -m motor.backlog [--carregar]  (com --carregar, põe a próxima missão para rodar se não há nada em andamento)
 """
-import hashlib, json, os, sys, time
+import hashlib, json, os, re, sys, time
 
 from . import issues, planner
 
@@ -12,9 +13,14 @@ GRAVIDADE = {"critica": 0, "alta": 1, "media": 2, "baixa": 3}
 REGRAS = (" Os testes em acceptance/ e tests/ sao protegidos e NAO podem ser alterados; testes novos ficam para a "
           "revisao humana. Nao enfraqueca nenhuma protecao. Preserve a quebra de linha dos arquivos. "
           "Ao terminar responda apenas: FEITO")
-MAPA_DEPOIS = ["Auditoria final completa: outra IA confere o motor inteiro (depois que a lista acima zerar).",
-               "Ligar no Time Sanguino: depende da orientacao do Lucas.",
-               "Programa pronto."]
+ENGATADAS = 1     # missões carregadas além da atual: a próxima marcha já engatada
+MAPA_DEPOIS = ["Motor chama a lista de espera sozinho a cada ciclo (hoje quem chama e o painel).",
+               "Testes de regressao para cada conserto da lista (escritos fora do executor).",
+               "Nova auditoria final completa: outra IA confere o motor inteiro; achados viram ocorrencias e a lista "
+               "se refaz sozinha.",
+               "Repetir conserto + auditoria ate a auditoria aprovar: etapa 13 concluida.",
+               "Ligar no Time Sanguino: depende da orientacao do Lucas (sem mexer na Lara).",
+               "Programa pronto: tudo funcionando sozinho, conferido e em uso."]
 
 
 def _cobertas(db):
@@ -35,10 +41,20 @@ def candidatas(db):
     return sorted(livres, key=lambda r: (-int(r["mandatory"] or 0), GRAVIDADE.get(r["severity"], 9), r["id"]))
 
 
+def arquivos_citados(texto):
+    """Arquivos do motor citados na ocorrência: o executor já começa sabendo onde mexer."""
+    vistos = []
+    for a in re.findall(r"\bmotor/[\w/]+\.py\b", texto or ""):
+        if a not in vistos:
+            vistos.append(a)
+    return vistos
+
+
 def missao_de(r):
     key = f"OC{r['id']}"
+    citados = arquivos_citados(r["descr"])
     prompt = (f"Corrigir a ocorrencia {r['id']} do motor: {r['descr']}\nCriterio de pronto: {r['criteria'] or '-'}."
-              + REGRAS)
+              + (f"\nComece por: {', '.join(citados)}." if citados else "") + REGRAS)
     task = {"key": key, "title": f"Ocorrencia {r['id']}: {r['descr'][:70]}", "prompt": prompt,
             "test_cmd": "py -W ignore -m unittest discover -s tests -t .", "test_timeout": 1200,
             "allowed_paths": ["motor/*"], "prio": 1, "deps": [], "reqs": [key], "issues": [r["id"]]}
@@ -60,24 +76,52 @@ def refazer(db, fila):
     for n in os.listdir(fila):
         if n.endswith(".json"):
             os.remove(os.path.join(fila, n))
-    linhas = [f"Lista de espera refeita em {time.strftime('%d/%m %H:%M')} ({len(lista)} tarefas)"]
     for n, r in enumerate(lista, 1):
+        m = missao_de(r)
+        problemas = planner.validate(*planner.load_plan(json.dumps(m))[1:])  # conferida antes: entra sem tropeço
+        if problemas:
+            issues.note(db, r["id"], f"lista de espera: plano com problema {problemas}")
+            continue
         with open(os.path.join(fila, f"{n:03d}-oc{r['id']}.json"), "w", encoding="utf-8", newline="\n") as fh:
-            json.dump(missao_de(r), fh, ensure_ascii=True, indent=1)
-        linhas.append(f"{n}. [{r['severity']}] ocorrencia {r['id']}: {r['descr'][:110]}")
-    linhas += ["", "Depois, pelo mapa:"] + [f"- {m}" for m in MAPA_DEPOIS]
-    with open(os.path.join(fila, "LISTA.txt"), "w", encoding="utf-8") as fh:
-        fh.write("\n".join(linhas) + "\n")
+            json.dump(m, fh, ensure_ascii=True, indent=1)
     with open(marca, "w", encoding="utf-8") as fh:
         fh.write(assinatura)
+    escrever_lista(db, fila)
     return True
 
 
+def escrever_lista(db, fila):
+    """LISTA.txt: como a fila está organizada agora (refeita a cada chamada, é barato)."""
+    agora = db.rows("SELECT m.id mid, t.title, t.state FROM tasks t JOIN missions m ON m.id=t.mission_id "
+                    "WHERE m.id IN (SELECT mission_id FROM tasks WHERE state<>'done') ORDER BY m.id, t.prio, t.id")
+    arquivos = sorted(f for f in os.listdir(fila) if f.endswith(".json"))
+    linhas = [f"Lista de espera · {time.strftime('%d/%m %H:%M')} · {len(arquivos)} tarefas esperando", "",
+              "EM ANDAMENTO / ENGATADAS (ja carregadas no motor)"]
+    nomes = {"done": "pronta", "running": "fazendo", "ready": "na vez", "awaiting_audit": "em auditoria",
+             "awaiting_push": "gravando", "blocked": "TRAVADA", "blocked_human": "ESPERA O LUCAS"}
+    linhas += [f"  missao {r['mid']} · {nomes.get(r['state'], r['state'])} · {r['title']}" for r in agora] or ["  nada"]
+    linhas += ["", "ESPERANDO A VEZ (da mais grave para a menos grave)"]
+    for n, a in enumerate(arquivos, 1):
+        m = json.load(open(os.path.join(fila, a), encoding="utf-8"))
+        t = m["tasks"][0]
+        linhas.append(f"{n}. {t['title']}")
+    if not arquivos:
+        linhas.append("  vazia")
+    linhas += ["", "DEPOIS, PELO MAPA"] + [f"- {m}" for m in MAPA_DEPOIS]
+    voce = db.rows("SELECT id, descr FROM issues WHERE state='open' AND owner='lucas' ORDER BY id")
+    if voce:
+        linhas += ["", "DEPENDE DO LUCAS"] + [f"- ocorrencia {r['id']}: {r['descr'][:110]}" for r in voce]
+    with open(os.path.join(fila, "LISTA.txt"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(linhas) + "\n")
+
+
 def carregar_proxima(db, fila):
-    """Se nada está em andamento (e sem pausa/emergência), vira missão o primeiro arquivo da fila ainda não usado."""
+    """Embreagem dupla: mantém sempre uma missão engatada além da atual (sem pausa/emergência).
+    O motor faz uma missão por vez, em ordem, então a engatada só começa quando a atual termina, sem espera."""
     if db.get_ctl("emergency") == "1" or db.get_ctl("paused") == "1":
         return None
-    if db.one("SELECT id FROM tasks WHERE state<>'done'"):
+    abertas = db.one("SELECT COUNT(DISTINCT mission_id) n FROM tasks WHERE state<>'done'")["n"]
+    if abertas > ENGATADAS:
         return None
     for n in sorted(f for f in os.listdir(fila) if f.endswith(".json")):
         src = open(os.path.join(fila, n), encoding="utf-8").read()
@@ -88,6 +132,8 @@ def carregar_proxima(db, fila):
         for i in sum((t.get("issues", []) for t in json.loads(src)["tasks"]), []):
             issues.set_state(db, i, "in_progress", f"na missao {mid} da lista de espera")
         db.event("backlog_loaded", None, mission=mid, arquivo=n, problemas=problemas)
+        os.remove(os.path.join(fila, n))      # saiu da espera: já está engatada no motor
+        escrever_lista(db, fila)
         return mid
     return None
 
@@ -111,6 +157,8 @@ def main(argv=None):
     try:
         fechar_resolvidas(db)
         refez = refazer(db, fila)
+        if not refez:
+            escrever_lista(db, fila)
         mid = carregar_proxima(db, fila) if "--carregar" in argv else None
         print(json.dumps({"refez": refez, "carregou": mid}))
     finally:
