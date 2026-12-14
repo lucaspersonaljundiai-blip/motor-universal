@@ -34,6 +34,38 @@ def release(db, task_id, owner, state):
                   (state, time.time(), task_id, owner))
 
 
+STAGES = ("awaiting_audit", "awaiting_push")
+
+
+def claim_stage(db, task_id, owner, ttl=LEASE_TTL):
+    """Lease exclusiva das etapas de auditoria/publicação (o estado não muda). Sem ela dois motores leriam a mesma
+    tarefa em 'awaiting_audit'/'awaiting_push' e ambos auditariam e publicariam. Compare-and-set: só assume se a
+    lease estiver livre, vencida ou já for deste motor."""
+    now = time.time()
+    return db.cas("UPDATE tasks SET lease_owner=?, lease_expires=?, updated=? WHERE id=? AND state IN (?,?) "
+                  "AND (lease_owner IS NULL OR lease_owner=? OR lease_expires<?)",
+                  (owner, now + ttl, now, task_id, *STAGES, owner, now))
+
+
+def handoff_stage(db, task_id, owner, state, ttl=LEASE_TTL):
+    """'running' -> etapa (auditoria/publicação) SEM soltar a lease: nenhum outro motor assume no intervalo."""
+    now = time.time()
+    return db.cas("UPDATE tasks SET state=?, lease_expires=?, updated=? WHERE id=? AND lease_owner=? AND state='running'",
+                  (state, now + ttl, now, task_id, owner))
+
+
+def renew_stage(db, task_id, owner, ttl=LEASE_TTL):
+    now = time.time()
+    return db.cas("UPDATE tasks SET lease_expires=?, updated=? WHERE id=? AND lease_owner=? AND state<>'running'",
+                  (now + ttl, now, task_id, owner))
+
+
+def release_stage(db, task_id, owner):
+    """Solta a lease de etapa (qualquer estado final, exceto 'running', que pertence a acquire/release)."""
+    return db.cas("UPDATE tasks SET lease_owner=NULL, lease_expires=0, updated=? WHERE id=? AND lease_owner=? "
+                  "AND state<>'running'", (time.time(), task_id, owner))
+
+
 def checkpoint(db, task_id, **data):
     db.update("tasks", task_id, checkpoint=data, updated=time.time())
     db.event("checkpoint", task_id, **{k: v for k, v in data.items() if k != "output"})

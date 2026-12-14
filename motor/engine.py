@@ -95,7 +95,8 @@ class Engine:
                 waiting = True
                 continue
             r = self._finalize(t) if t["state"] == "awaiting_push" else self._audit_stage(t, retry=True)
-            if r in ("auditoria-pendente", "publicacao-pendente", "commit-falhou", "auditoria-inconclusiva", "dependencia-pendente"):
+            if r in ("auditoria-pendente", "publicacao-pendente", "commit-falhou", "auditoria-inconclusiva", "dependencia-pendente",
+                     "duplicado-evitado"):     # outro motor detém a etapa desta tarefa
                 waiting = True          # depende de recurso externo: segue com as tarefas independentes
                 continue
             return r
@@ -440,8 +441,15 @@ class Engine:
         ev = self._evidence(task["id"], "testes", test_out)
         self.db.set_ctl(f"tested:{task['id']}", json.dumps(self._task_hashes(task["id"])))   # conteúdo exato que foi testado
         self.db.update("tasks", task["id"], executor=ex.name)
-        watchdog.release(self.db, task["id"], self.owner, "awaiting_audit")
-        return self._audit_stage(self.db.one("SELECT * FROM tasks WHERE id=?", (task["id"],)))
+        # passa à auditoria SEM soltar a lease: outro motor não pode auditar/publicar a mesma tarefa no intervalo
+        if not watchdog.handoff_stage(self.db, task["id"], self.owner, "awaiting_audit", self.cfg.get("lease_ttl", watchdog.LEASE_TTL)):
+            self.db.event("stage_duplicate_avoided", task["id"], estado="running")
+            return "duplicado-evitado"          # lease perdida (recuperada por outro): este motor não segue
+        self._held_stages().add(task["id"])
+        try:
+            return self._audit_stage(self.db.one("SELECT * FROM tasks WHERE id=?", (task["id"],)))
+        finally:
+            self._release_stage(task["id"])
 
     def _prompt(self, task, spec, cp, strategy):
         p = [self._instructions(),
@@ -475,6 +483,9 @@ class Engine:
         def beat():
             if task_id is not None:
                 watchdog.renew(self.db, task_id, self.owner, ttl)
+            for tid in list(getattr(self, "_held", None) or ()):     # auditoria/publicação longa não perde a lease
+                if not watchdog.renew_stage(self.db, tid, self._stage_owner(), ttl):
+                    self._held.discard(tid)     # lease perdida (vencida e assumida por outro): esta pilha não segue
             if getattr(self, "heartbeat_path", None):
                 watchdog.heartbeat_file(self.heartbeat_path)
         return watchdog.keepalive(beat, min(self.cfg.get("check_interval", watchdog.CHECK_INTERVAL), ttl / 3))
@@ -516,7 +527,58 @@ class Engine:
         c.sort(key=lambda a: (bad.get(a.name, 0), a.capabilities.get("vendor") == ex_vendor, a.name))
         return c[0]
 
+    def _stage_owner(self):
+        if not getattr(self, "owner", None):
+            self.owner = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:6]}"
+        return self.owner
+
+    def _held_stages(self):
+        if getattr(self, "_held", None) is None:
+            self._held = set()
+        return self._held
+
+    def _claim_stage(self, task):
+        """Lease exclusiva de auditoria/publicação. Reentrante: auditoria -> finalização no mesmo motor reaproveita a
+        lease. Retorna True se este motor pode prosseguir (e False se outro motor detém a etapa)."""
+        held = self._held_stages()
+        if task["id"] in held:
+            if not self._still_holds(task["id"]):   # posse local não basta: confirma no banco
+                return False
+            return None                         # já detida por esta pilha: segue, mas não solta ao sair
+        if not watchdog.claim_stage(self.db, task["id"], self._stage_owner(), self.cfg.get("lease_ttl", watchdog.LEASE_TTL)):
+            self.db.event("stage_duplicate_avoided", task["id"], estado=task.get("state"))
+            return False
+        held.add(task["id"])
+        return True
+
+    def _still_holds(self, task_id):
+        """Confirma (e renova) no BANCO a lease de etapa antes de cada passo irreversível (veredito, commit, push,
+        conclusão). A posse local (_held) não prova nada: a lease pode ter vencido e sido assumida por outro motor."""
+        if watchdog.renew_stage(self.db, task_id, self._stage_owner(), self.cfg.get("lease_ttl", watchdog.LEASE_TTL)):
+            return True
+        self._held_stages().discard(task_id)
+        self.db.event("stage_duplicate_avoided", task_id, motivo="lease de etapa perdida")
+        return False
+
+    def _release_stage(self, task_id):
+        self._held_stages().discard(task_id)
+        watchdog.release_stage(self.db, task_id, self._stage_owner())
+
     def _audit_stage(self, task, retry=False):
+        got = self._claim_stage(task)
+        if got is False:
+            return "duplicado-evitado"          # outro motor já audita/publica esta tarefa
+        try:
+            if got:     # releitura sob a lease: a linha lida antes pode estar velha (outro motor já avançou)
+                task = self.db.one("SELECT * FROM tasks WHERE id=?", (task["id"],)) or task
+                if task["state"] != "awaiting_audit":
+                    return "duplicado-evitado"  # outro motor já auditou (aprovada aguarda publicação, não reaudita)
+            return self._audit_stage_locked(task, retry)
+        finally:
+            if got:
+                self._release_stage(task["id"])
+
+    def _audit_stage_locked(self, task, retry=False):
         # pausa/emergência acionada durante os testes: a auditoria não começa; a tarefa fica em 'awaiting_audit'
         h = self.halted()
         if h:
@@ -584,23 +646,35 @@ class Engine:
             verdict = "reprovado"
         if verdict != "inconclusivo":
             notes = answer[:3000]                  # justificativas completas, sem o ruído da transcrição
+        if not self._still_holds(task["id"]):
+            return "duplicado-evitado"          # lease perdida durante a auditoria: o veredito não vale, outro motor decide
         self.db.insert("audits", task_id=task["id"], auditor=aud.name, verdict=verdict, notes=notes[-3000:], ts=time.time())
         if verdict == "aprovado":
-            self.db.update("tasks", task["id"], state="awaiting_push")
+            if not self.db.cas("UPDATE tasks SET state='awaiting_push' WHERE id=? AND lease_owner=? AND state='awaiting_audit'",
+                               (task["id"], self._stage_owner())):
+                self._held_stages().discard(task["id"])
+                self.db.event("stage_duplicate_avoided", task["id"], motivo="lease de etapa perdida")
+                return "duplicado-evitado"
             return self._finalize(self.db.one("SELECT * FROM tasks WHERE id=?", (task["id"],)))
         if verdict == "reprovado":
             issues.open_issue(self.db, "ERRO", f"Auditoria reprovou {task['key']}: {notes[:300]}", "alta", task["id"],
                               fingerprint=f"aud-{task['id']}-{fingerprint(notes)}")
             cp = json.loads(task["checkpoint"]); cp.update(output=notes[:1500], problems=["auditoria reprovada"])
             n = self._attempts_in_cycle(task["id"])
-            if n >= self.budget.limits["max_attempts_per_task"]:     # reprovação também respeita o limite
-                self.db.update("tasks", task["id"], state="blocked", checkpoint=cp)
-                self._invalidate_dependents(task, "auditoria reprovou a dependência")
-                return "bloqueada"
-            self.db.update("tasks", task["id"], state="ready", checkpoint=cp)       # passo 13: corrigir reprovações
+            blocked = n >= self.budget.limits["max_attempts_per_task"]     # reprovação também respeita o limite
+            # transição só sob a lease de etapa deste motor (compare-and-set): nunca sobrescreve outro motor
+            if not self.db.cas("UPDATE tasks SET state=?, checkpoint=? WHERE id=? AND lease_owner=? AND state='awaiting_audit'",
+                               ("blocked" if blocked else "ready", json.dumps(cp), task["id"], self._stage_owner())):
+                self._held_stages().discard(task["id"])
+                self.db.event("stage_duplicate_avoided", task["id"], motivo="lease de etapa perdida")
+                return "duplicado-evitado"
             self._invalidate_dependents(task, "auditoria reprovou a dependência")
-            return "auditoria-reprovada"
-        self.db.update("tasks", task["id"], state="awaiting_audit")
+            return "bloqueada" if blocked else "auditoria-reprovada"     # passo 13: corrigir reprovações
+        if not self.db.cas("UPDATE tasks SET state='awaiting_audit' WHERE id=? AND lease_owner=? AND state='awaiting_audit'",
+                           (task["id"], self._stage_owner())):
+            self._held_stages().discard(task["id"])
+            self.db.event("stage_duplicate_avoided", task["id"], motivo="lease de etapa perdida")
+            return "duplicado-evitado"
         self._delay_audit(task["id"])
         return "auditoria-inconclusiva"
 
@@ -666,6 +740,21 @@ class Engine:
         return "conteudo-alterado"
 
     def _finalize(self, task):
+        got = self._claim_stage(task)
+        if got is False:
+            return "duplicado-evitado"          # outro motor já publica esta tarefa: nunca dois commits/pushes
+        try:
+            if got:     # releitura sob a lease: se outro motor já concluiu/devolveu, nada é publicado de novo
+                task = self.db.one("SELECT * FROM tasks WHERE id=?", (task["id"],)) or task
+                if task["state"] != "awaiting_push":
+                    return "duplicado-evitado"
+            with self._alive():                 # commit/push demorado renova a lease de etapa
+                return self._finalize_locked(task)
+        finally:
+            if got:
+                self._release_stage(task["id"])
+
+    def _finalize_locked(self, task):
         sha = ""
         # ordem: nada é commitado/publicado/concluído antes de TODAS as dependências estarem 'done', por qualquer caminho
         # (laço principal, run_task -> auditoria -> finalização, ou chamada direta). O trabalho aprovado fica retido.
@@ -688,6 +777,8 @@ class Engine:
             changed = self._content_changed(task) if sandboxed else []
             if changed:                             # só se publica o que foi testado e auditado: refaz testes + auditoria
                 return self._reject_changed(task, changed)
+            if not self._still_holds(task["id"]):
+                return "duplicado-evitado"      # lease perdida: outro motor publica esta tarefa, nunca dois commits
             msg = f"[motor] {task['key']}: {task['title']}\n\nTestes e auditoria independente aprovados."
             wb = self.cfg["branch"]                 # branch de destino fixada UMA vez: commit e push usam a mesma
             try:
@@ -715,6 +806,8 @@ class Engine:
             if h:                                   # commit local feito; push só após liberação (re-commit é idempotente)
                 self.db.event("publish_halted", task["id"], motivo=h, etapa="push", sha=sha)
                 return h
+            if not self._still_holds(task["id"]):
+                return "duplicado-evitado"      # lease perdida após o commit local: o push fica com o novo dono
             # publica exatamente o SHA da tarefa (nada que alguém commitou depois) e confirma esse SHA no remoto
             ok, detail = vcs.push_and_confirm(self.workdir, self.cfg["remote"], sha=sha or None, work_branch=wb)
             self._evidence(task["id"], "commit", f"sha={sha} publicação={ok} {detail}")
@@ -724,7 +817,11 @@ class Engine:
                 return "publicacao-pendente"
         elif self.cfg["require_push"]:
             return "publicacao-pendente"
-        self.db.update("tasks", task["id"], state="done")
+        if not self.db.cas("UPDATE tasks SET state='done' WHERE id=? AND lease_owner=? AND state='awaiting_push'",
+                           (task["id"], self._stage_owner())):
+            self._held_stages().discard(task["id"])
+            self.db.event("stage_duplicate_avoided", task["id"], motivo="lease de etapa perdida")
+            return "duplicado-evitado"          # outro motor detém a etapa: só o dono da lease conclui
         for i in self.db.rows("SELECT id FROM issues WHERE task_id=? AND state IN ('open','in_progress','blocked') "
                               "AND (fingerprint IS NULL OR fingerprint NOT LIKE 'inj-%')", (task["id"],)):   # alerta de segurança: só humano fecha
             ev = self.db.one("SELECT id FROM evidence WHERE task_id=? ORDER BY id DESC LIMIT 1", (task["id"],))
