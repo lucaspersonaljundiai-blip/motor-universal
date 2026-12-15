@@ -16,17 +16,62 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
-def pid_alive(pid):
-    if not pid:
-        return False
-    if os.name == "nt":
-        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
-        return str(pid) in r.stdout
+UNKNOWN = "?"          # o processo existe, mas a identidade não pôde ser lida
+
+
+def _filetime_to_epoch(ft):
+    return ft / 10_000_000 - 11_644_473_600
+
+
+def process_mark(pid):
+    """Identidade do processo além do pid (o Windows reaproveita pids): horário de criação, como texto.
+    None = não existe (ou já terminou); UNKNOWN = existe, mas não dá para ler."""
+    if not pid or pid < 0:
+        return None
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return None
+        except OSError:
+            return UNKNOWN
+        try:
+            with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as fh:
+                return fh.read().rsplit(")", 1)[1].split()[19]        # starttime
+        except (OSError, IndexError):
+            return UNKNOWN
+    import ctypes
+    from ctypes import wintypes as wt
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.argtypes, k.OpenProcess.restype = [wt.DWORD, wt.BOOL, wt.DWORD], wt.HANDLE
+    k.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
+    k.GetProcessTimes.argtypes = [wt.HANDLE] + [ctypes.POINTER(wt.FILETIME)] * 4
+    k.CloseHandle.argtypes = [wt.HANDLE]
+    h = k.OpenProcess(0x1000, False, pid)                              # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None if ctypes.get_last_error() == 87 else UNKNOWN      # 87 = pid inexistente
     try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+        code, t = wt.DWORD(), [wt.FILETIME() for _ in range(4)]
+        if k.GetExitCodeProcess(h, ctypes.byref(code)) and code.value != 259:   # 259 = ainda em execução
+            return None
+        if not k.GetProcessTimes(h, *[ctypes.byref(x) for x in t]):
+            return UNKNOWN
+        return str((t[0].dwHighDateTime << 32) | t[0].dwLowDateTime)
+    finally:
+        k.CloseHandle(h)
+
+
+def pid_alive(pid):
+    return process_mark(pid) is not None
+
+
+def boot_time():
+    """Quando o sistema ligou (epoch), ou None se não for possível saber."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    k = ctypes.WinDLL("kernel32"); k.GetTickCount64.restype = ctypes.c_ulonglong
+    return time.time() - k.GetTickCount64() / 1000
 
 
 class AlreadyRunning(Exception):
@@ -53,19 +98,55 @@ class Guard:
         with open(self.log_path, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")
 
+    def _read_lock(self):
+        """(pid, identidade) gravados no lock; identidade None no formato antigo (só o pid)."""
+        try:
+            with open(self.lock_path, encoding="utf-8") as fh:
+                parts = fh.read().split()
+            return (int(parts[0]) if parts else 0), (parts[1] if len(parts) > 1 else None)
+        except (OSError, ValueError):
+            return 0, None
+
+    def _holder_alive(self, pid, mark):
+        """O dono do lock ainda é o MESMO processo? Pid reaproveitado por outro programa não conta. Na dúvida, sim."""
+        now = process_mark(pid)
+        if now is None:
+            return False
+        try:
+            written = os.path.getmtime(self.lock_path)
+        except OSError:
+            written = None
+        if now == UNKNOWN or mark == UNKNOWN:
+            boot = boot_time()                               # lock anterior ao último boot: o dono não existe mais
+            return not (boot and written and written < boot - 5)
+        if mark is not None:
+            return now == mark
+        if os.name != "nt" or written is None:
+            return True
+        return _filetime_to_epoch(int(now)) <= written + 5   # formato antigo: quem nasceu depois do lock não é o dono
+
+    def _log_duplicate(self, pid):
+        """Registra a desistência uma vez: o agendador tenta de novo a cada minuto."""
+        try:
+            with open(self.log_path, encoding="utf-8", errors="replace") as fh:
+                last = fh.read().splitlines()[-1]
+        except (OSError, IndexError):
+            last = ""
+        if not last.endswith(f"guarda_duplicada pid={pid}"):
+            self.log("guarda_duplicada", pid=pid)
+
     def acquire(self):
-        """Lock de instância única; lock de processo morto é retomado (log 'lock_obsoleto')."""
+        """Lock de instância única (pid + horário de criação); lock de processo morto é retomado (log 'lock_obsoleto')."""
+        content = f"{os.getpid()} {process_mark(os.getpid()) or UNKNOWN}".encode()
         for _ in range(2):
             try:
                 fd = os.open(self.lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(fd, str(os.getpid()).encode()); os.close(fd)
+                os.write(fd, content); os.close(fd)
                 return
             except FileExistsError:
-                try:
-                    other = int(open(self.lock_path).read().strip() or 0)
-                except (OSError, ValueError):
-                    other = 0
-                if other and other != os.getpid() and pid_alive(other):
+                other, mark = self._read_lock()
+                if other and other != os.getpid() and self._holder_alive(other, mark):
+                    self._log_duplicate(other)
                     raise AlreadyRunning(f"guarda já em execução (pid {other})")
                 self.log("lock_obsoleto", pid=other)
                 try:
@@ -76,9 +157,9 @@ class Guard:
 
     def release(self):
         try:
-            if int(open(self.lock_path).read().strip() or 0) == os.getpid():
+            if self._read_lock()[0] == os.getpid():
                 os.remove(self.lock_path)
-        except (OSError, ValueError):
+        except OSError:
             pass
 
     # ---- controle humano (somente leitura)
