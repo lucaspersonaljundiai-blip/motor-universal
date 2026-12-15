@@ -272,18 +272,23 @@ class Engine:
         return "o limite de tentativas acabou"
 
     def _diagnose(self, mission):
-        """Diz por que há tarefa parada e, se só Lucas resolve, abre UMA pendência simples por situação.
+        """Diz por que há tarefa parada e, se só Lucas resolve, abre UMA pendência simples por tarefa.
+        Olha a missão informada e TODAS as ativas: missão antiga travada não esconde o bloqueio das seguintes.
         Não aprova nada, não amplia limite e não muda proteção: só o pedido aprovado por Lucas libera novo ciclo."""
-        tasks = self.db.rows("SELECT * FROM tasks WHERE mission_id=?", (mission["id"],))
-        blocked = sorted((t for t in tasks if t["state"] == "blocked"), key=lambda t: t["key"])
-        keys = {t["key"] for t in blocked}
-        stuck = sorted(t["key"] for t in tasks if t["state"] != "done" and keys & set(json.loads(t["deps"] or "[]")))
-        lines = [f"{t['key']}: {self._cause(t)}" for t in blocked]
-        for t in tasks:
-            if t["state"] == "awaiting_audit" and not self.pick_auditor(t):
-                lines.append(f"{t['key']}: esperando um auditor disponível (cota ou programa ausente); o motor volta sozinho")
+        ids = {mission["id"]} | {g["id"] for g in self.db.rows("SELECT id FROM missions WHERE state='active'")}
+        lines, found = [], []
+        for mid in sorted(ids):
+            tasks = self.db.rows("SELECT * FROM tasks WHERE mission_id=?", (mid,))
+            blocked = sorted((t for t in tasks if t["state"] == "blocked"), key=lambda t: t["key"])
+            keys = {t["key"] for t in blocked}      # chaves e dependências valem só dentro da própria missão
+            stuck = sorted(t["key"] for t in tasks if t["state"] != "done" and keys & set(json.loads(t["deps"] or "[]")))
+            found += [(t, stuck) for t in blocked]
+            lines += [f"{t['key']}: {self._cause(t)}" for t in blocked]
+            for t in tasks:
+                if t["state"] == "awaiting_audit" and not self.pick_auditor(t):
+                    lines.append(f"{t['key']}: esperando um auditor disponível (cota ou programa ausente); o motor volta sozinho")
         self.db.set_ctl("diagnostico", "; ".join(lines))
-        for t in blocked:
+        for t, stuck in found:
             key = f"bloqueio:{t['id']}"
             aid = self.db.get_ctl(key)
             a = self.db.one("SELECT state FROM approvals WHERE id=?", (int(aid),)) if aid else None
@@ -297,7 +302,8 @@ class Engine:
                 dep = f" Também esperam por ela: {', '.join(stuck)}." if stuck else ""
                 new = issues.request_human(self.db, "bloqueio",
                                            f"A tarefa {t['key']} parou: {self._cause(t)}.{dep} Aprovar libera um novo ciclo de tentativas "
-                                           f"(pedido {self.db.get_ctl('ciclo:%s' % t['id']) or 0})",
+                                           f"(pedido {self.db.get_ctl('ciclo:%s' % t['id']) or 0}, missão {t['mission_id']}, "
+                                           f"tarefa {t['id']})",
                                            "novas tentativas gastam mais cota: só Lucas libera", t["id"])
                 self.db.set_ctl(key, str(new))
 
@@ -722,6 +728,7 @@ class Engine:
             self.db.event("audit_halted", task["id"], motivo=self.halted() or "interrompida", etapa="auditoria")
             return self.halted() or "interrompida"
         notes = security.redact(res.output)
+        transient = (not res.ok and states.is_quota(notes)) or _connection_down(res, notes)   # cota/rede: volta sozinho
         if not res.ok and states.is_quota(notes):
             self._mark_unavailable(aud.name, notes.strip()[-200:])
         elif _connection_down(res, notes):
@@ -749,6 +756,8 @@ class Engine:
             issues.open_issue(self.db, "ERRO", f"Achado fora do escopo de {task['key']} (auditoria): {item}", "media",
                               owner="motor", fingerprint=f"aud-fora-{fingerprint(item)}",
                               criteria="Causa raiz corrigida, teste de regressão aprovado, evidência registrada.")
+        if verdict != "inconclusivo":
+            self.db.set_ctl(f"semarq:{task['id']}", "0")
         if verdict == "aprovado":
             if not self.db.cas("UPDATE tasks SET state='awaiting_push' WHERE id=? AND lease_owner=? AND state='awaiting_audit'",
                                (task["id"], self._stage_owner())):
@@ -775,8 +784,30 @@ class Engine:
             self._held_stages().discard(task["id"])
             self.db.event("stage_duplicate_avoided", task["id"], motivo="lease de etapa perdida")
             return "duplicado-evitado"
+        if not transient and not json.loads(self.db.get_ctl(f"files:{task['id']}") or "[]"):
+            n = int(self.db.get_ctl(f"semarq:{task['id']}") or 0) + 1
+            self.db.set_ctl(f"semarq:{task['id']}", str(n))
+            if n >= self.cfg.get("no_files_audit_limit", 2):
+                return self._escalate_no_files(task, n)
         self._delay_audit(task["id"])
         return "auditoria-inconclusiva"
+
+    def _escalate_no_files(self, task, n):
+        """Sem arquivo alterado, repetir a auditoria não muda nada: a tarefa para e vira pedido humano. Nada é aprovado;
+        o pedido aprovado por Lucas só devolve a tarefa a 'ready' (refaz, retesta e audita de novo)."""
+        aid = issues.request_human(self.db, "auditoria",
+                                   f"A tarefa {task['key']} (missão {task['mission_id']}, tarefa {task['id']}) não alterou nenhum "
+                                   f"arquivo e a auditoria ficou inconclusiva {n} vezes. Aprovar libera uma nova execução; "
+                                   "não aprova o trabalho",
+                                   "repetir a auditoria sozinho não resolve e gasta cota", task["id"])
+        self.db.set_ctl(f"human:{task['id']}", str(aid))
+        if not self.db.cas("UPDATE tasks SET state='blocked_human' WHERE id=? AND lease_owner=? AND state='awaiting_audit'",
+                           (task["id"], self._stage_owner())):
+            self._held_stages().discard(task["id"])
+            self.db.event("stage_duplicate_avoided", task["id"], motivo="lease de etapa perdida")
+            return "duplicado-evitado"
+        self.db.set_ctl(f"semarq:{task['id']}", "0")
+        return "bloqueada-humano"
 
     def _delay_audit(self, tid):
         """Auditor que falha seguidamente não é chamado a cada ciclo (gastaria cota em laço): 1, 2, 4... até 60 min."""
