@@ -258,7 +258,7 @@ class CommandAdapter(Adapter):
 class DeepSeekAdapter(Adapter):
     """API compatível com OpenAI. Só texto: pode auditar/planejar, NÃO edita arquivos."""
     name = "deepseek"
-    capabilities = {"code": False, "audit": True, "plan": True, "tools": [], "permissions": ["rede:api.deepseek.com"],
+    capabilities = {"code": False, "audit": True, "plan": True, "files": False, "tools": [], "permissions": ["rede:api.deepseek.com"],
                     "limits": "sem acesso a arquivos; exige credencial DEEPSEEK_API_KEY", "vendor": "deepseek"}
 
     def __init__(self, model="deepseek-chat", url="https://api.deepseek.com/chat/completions"):

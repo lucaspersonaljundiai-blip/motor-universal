@@ -6,7 +6,7 @@ Estados de tarefa: ready -> running -> (ready | blocked | awaiting_audit | await
 from __future__ import annotations
 import hashlib, json, os, re, socket, time, uuid
 
-from . import adapters, authz, issues, planner, sandbox, security, states, vcs, watchdog
+from . import adapters, audit_diff, authz, issues, planner, sandbox, security, states, vcs, watchdog
 from .adapters import run_monitored
 from .resources import Budget
 
@@ -616,13 +616,25 @@ class Engine:
         files = sorted(security.file_hashes(adir))[:200]
         prompt = (f"{self._instructions()}\nVocê é AUDITOR INDEPENDENTE. NÃO modifique nenhum arquivo.\n"
                   f"Tarefa: {task['title']}\n{spec.get('prompt', '')}\nArquivos: {files}\n"
-                  f"Saída dos testes:\n{(tests or {}).get('content', '')[-3000:]}\n"
+                  f"Saída dos testes:\n{(tests or {}).get('content', '')[-3000:]}\n{{DIFF}}"
                   "Verifique requisito atendido, testes não manipulados e ausência de regressão/segredos. "
                   "Primeira linha OBRIGATÓRIA: 'VEREDITO: APROVADO' ou 'VEREDITO: REPROVADO', depois as justificativas.")
+        # auditor só-texto (sem acesso a arquivos): precisa receber o código mudado; sem o diff completo e limpo ele
+        # NÃO é chamado e a auditoria fica inconclusiva (nunca aprovada às cegas)
+        no_diff = ""
+        if (getattr(aud, "capabilities", None) or {}).get("files", True) is False:
+            diff, no_diff = audit_diff.build(self.workdir, adir, json.loads(self.db.get_ctl(f"files:{task['id']}") or "[]"),
+                                             self.cfg.get("audit_diff_limit", 60000))
+            prompt = (f"Mudanças desta tarefa (diff):\n{diff}\n" if diff else "").join(prompt.rsplit("{DIFF}", 1))
+        else:
+            prompt = "".join(prompt.rsplit("{DIFF}", 1))      # o marcador é o ÚLTIMO (texto fixo depois dele)
         h0, hw0 = security.tree_hash(adir), security.tree_hash(self.workdir)
-        with self._alive():
-            res = aud.run(prompt, adir, security.clean_env(), self.cfg.get("audit_timeout", 900), None, self._halt_signal,
-                          mode="audit")
+        if no_diff:
+            res = adapters.Result(False, f"auditor só-texto sem o código da tarefa: {no_diff}")
+        else:
+            with self._alive():
+                res = aud.run(prompt, adir, security.clean_env(), self.cfg.get("audit_timeout", 900), None, self._halt_signal,
+                              mode="audit")
         self.budget.record(task["id"], aud.name, res.cost, res.seconds)
         if res.killed == "cancel" or (not res.ok and self.halted()):
             # pausa/emergência durante a auditoria: auditor interrompido, sem veredito; refeita após liberação
