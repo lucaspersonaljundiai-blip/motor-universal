@@ -202,7 +202,7 @@ def main(argv=None):
             r = eng.step()
             if r == "ocioso" and a.exit_when_idle:
                 return 0
-            if r in ("ocioso", "sem-missão", "pausado", "emergência", "limite", "aguardando", "sem-executor", "auditoria-pendente", "aguardando-humano", "pendente-externo", "executor-indisponivel",
+            if r in ("ocioso", "sem-missão", "pausado", "emergência", "limite", "aguardando", "sem-executor", "auditoria-pendente", "aguardando-humano", "pendente-externo", "executor-indisponivel", "troca-pendente",
                      "auditoria-inconclusiva", "publicacao-pendente", "commit-falhou"):
                 time.sleep(a.poll)
     elif a.cmd == "detect":

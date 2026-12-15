@@ -64,8 +64,20 @@ class Engine:
 
     # ---------- passo ----------
     def step(self):
+        """Um passo = no máximo uma tarefa (execução, auditoria ou publicação). Enquanto dura, 'motor_ocupado' = 1: a guarda
+        só troca a versão entre tarefas (ocorrência 90). Handshake com a guarda: marca ocupado e DEPOIS lê 'troca_pendente';
+        a guarda faz o inverso. Assim nenhuma tarefa começa depois de a guarda já ter decidido trocar."""
+        self.db.set_ctl("motor_ocupado", "1")
+        try:
+            return self._step()
+        finally:
+            self.db.set_ctl("motor_ocupado", "0")
+
+    def _step(self):
         if self.heartbeat_path:
             watchdog.heartbeat_file(self.heartbeat_path)
+        if self.db.get_ctl("troca_pendente") not in (None, "", "0"):
+            return "troca-pendente"          # a guarda quer trocar a versão: não inicia tarefa nova (heartbeat já foi gravado)
         h = self.halted()
         if h:
             return h
@@ -114,7 +126,7 @@ class Engine:
         last = ""
         for _ in range(max_steps):
             last = self.step()
-            if last in ("pausado", "emergência", "limite", "sem-missão", "ocioso", "aguardando-humano", "pendente-externo"):
+            if last in ("pausado", "emergência", "limite", "sem-missão", "ocioso", "aguardando-humano", "pendente-externo", "troca-pendente"):
                 break
             time.sleep(sleep)
         return last

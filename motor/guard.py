@@ -45,6 +45,7 @@ class Guard:
         self.log_path = os.path.join(self.state, "guard.log")
         self.hb_timeout, self.interval, self.clock = hb_timeout, interval, clock
         self.proc = None; self.job = None; self.started_at = 0.0; self.restarts = 0; self.release_id = None; self.update_at = None
+        self.swap_wait = None                                # versão nova aguardando o motor sair de uma tarefa (ocorrência 90)
 
     # ---- log / lock
     def log(self, event, **kv):
@@ -100,6 +101,42 @@ class Guard:
             if db is not None:
                 db.close()
         return None
+
+    # ---- troca de versão só entre tarefas (ocorrência 90)
+    def _banco_ausente(self):
+        return not os.environ.get("MOTOR_DSN") and not os.path.exists(self.db_path)
+
+    def troca_segura(self, new_short):
+        """True só se o motor NÃO está no meio de uma tarefa. Handshake: grava o pedido ('troca_pendente') e DEPOIS lê
+        'motor_ocupado'; o motor faz o inverso (marca ocupado e depois lê o pedido). Sem banco não há tarefa em andamento.
+        Erro de leitura = False (falha fechada: adia a troca)."""
+        if self._banco_ausente():
+            return True
+        db = None
+        try:
+            db = Db(self.db_path)
+            db.set_ctl("troca_pendente", new_short)
+            return db.get_ctl("motor_ocupado") != "1"
+        except Exception as e:
+            self.log("controle_ilegivel", erro=type(e).__name__)   # só o tipo do erro vai ao log (DSN é segredo)
+            return False
+        finally:
+            if db is not None:
+                db.close()
+
+    def _limpar_pedido_troca(self):
+        """Retira o pedido de troca ('0'). Sem isso um pedido antigo faria o motor recusar tarefas para sempre."""
+        if self._banco_ausente():
+            return
+        db = None
+        try:
+            db = Db(self.db_path)
+            db.set_ctl("troca_pendente", "0")
+        except Exception as e:
+            self.log("controle_ilegivel", erro=type(e).__name__)
+        finally:
+            if db is not None:
+                db.close()
 
     # ---- daemon
     def running(self):
@@ -182,6 +219,8 @@ class Guard:
         else:
             env = self.build_env(pinned)
         self.job = sandbox.JobObject(max_processes=512, max_memory_mb=16384)
+        self._limpar_pedido_troca()                        # daemon novo (o anterior já morreu): nenhum pedido antigo o bloqueia
+        self.swap_wait = None
         cwd = self.workdir if os.path.isdir(self.workdir) else ROOT
         if mode == "release":
             # 'python -m' poe o cwd ANTES do PYTHONPATH no sys.path: com cwd na arvore de trabalho o daemon importava o
@@ -208,11 +247,18 @@ class Guard:
                     return h
                 self.start_daemon("release_invalida"); return "recuperado" if self.proc else "release_invalida"
             if status == "ok" and now_rel != self.release_id:  # nova versão publicada: troca explícita e rastreável
+                if not self.troca_segura(now_rel):            # ocorrência 90: NUNCA matar uma tentativa em andamento
+                    if self.swap_wait != now_rel:
+                        self.log("troca_adiada", de=self.release_id or "arvore", para=now_rel, motivo="tentativa_em_andamento")
+                        self.swap_wait = now_rel
+                    return "troca_adiada"                     # tenta de novo na próxima verificação, entre tarefas
                 self.log("nova_versao", de=self.release_id or "arvore", para=now_rel)
                 self.stop_daemon("atualizacao")
                 if (h := self.human_halt()):
                     return h
                 self.start_daemon("atualizacao"); return "atualizado" if self.proc else "release_invalida"
+            self.swap_wait = None
+            self._limpar_pedido_troca()                       # sem troca a fazer: nenhum pedido antigo fica pendurado
             if status == "arvore" and self.release_id and self._problems(self.release_id):
                 self.stop_daemon("release_invalida")          # sem CURRENT, mas a release em execução foi adulterada
                 if (h := self.human_halt()):
