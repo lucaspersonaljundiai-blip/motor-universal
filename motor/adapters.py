@@ -211,10 +211,41 @@ def read_cost(res):
     return res
 
 
+def _program_name(path):
+    name = os.path.basename(str(path).replace("\\", "/")).lower()
+    stem, ext = os.path.splitext(name)
+    return stem if ext in (".exe", ".cmd", ".bat", ".com", ".ps1") else name
+
+
+def program_identity(argv):
+    """Quem de fato roda: o programa (pelo nome e pelo destino de atalhos, não pela pasta, que muda nas atualizações).
+    Lançadores (cmd, npx, python, node...) não são o agente: vale o programa/script que eles chamam."""
+    found = shutil.which(argv[0]) or argv[0]
+    names = {_program_name(found), _program_name(os.path.realpath(found))}
+    python = any(re.fullmatch(r"py|pythonw?[\d.]*", n) for n in names)
+    if not python and not names & {"cmd", "powershell", "pwsh", "bash", "sh", "node", "npx"}:
+        return names
+    with_value = {"-w", "-x", "-executionpolicy", "-r", "--require"} if python or "node" in names else {"-executionpolicy"}
+    rest = iter(argv[1:])
+    for arg in rest:
+        low = arg.lower()
+        if low in with_value:
+            next(rest, None)
+        elif not (arg.startswith("-") or (low in ("/c", "/k", "/d", "/s"))):
+            if os.path.isfile(arg):
+                return {os.path.normcase(os.path.realpath(arg))}
+            return {_program_name(arg)}
+    return names
+
+
 class Adapter:
     name = "base"
     capabilities: dict = {}
 
+    def identity(self) -> set: return {self.name}
+    def independent_of(self, other) -> bool:
+        """Auditor independente: outro nome E outro agente por trás dele."""
+        return self.name != other.name and not self.identity() & other.identity()
     def available(self) -> bool: raise NotImplementedError
     def can(self, cap: str) -> bool: return bool(self.capabilities.get(cap))
     def describe(self):
@@ -231,6 +262,9 @@ class CommandAdapter(Adapter):
     def __init__(self, name, argv, capabilities, vendor="", audit_argv=None):
         self.name, self.argv, self.capabilities, self.vendor = name, list(argv), capabilities, vendor
         self.audit_argv = list(audit_argv) if audit_argv else None      # modo somente leitura para auditoria
+
+    def identity(self):
+        return program_identity(self.argv)
 
     def available(self):
         if shutil.which(self.argv[0]) is not None:
@@ -263,6 +297,9 @@ class DeepSeekAdapter(Adapter):
 
     def __init__(self, model="deepseek-chat", url="https://api.deepseek.com/chat/completions"):
         self.model, self.url = model, url
+
+    def identity(self):
+        return {self.url}
 
     def available(self):
         try:

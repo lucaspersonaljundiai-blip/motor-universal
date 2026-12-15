@@ -601,7 +601,9 @@ class Engine:
     def pick_auditor(self, task):
         executor = task.get("executor")
         ex_vendor = getattr(self.registry.get(executor), "capabilities", {}).get("vendor") if executor in self.registry else None
-        c = [a for a in self.registry.values() if a.can("audit") and self._available(a) and a.name != executor]
+        ex = self.registry.get(executor)
+        c = [a for a in self.registry.values() if a.can("audit") and self._available(a) and a.name != executor
+             and (ex is None or a.independent_of(ex))]     # outro nome para o mesmo programa não é outro auditor
         if not c:
             return None
         bad = {r["auditor"]: r["n"] for r in self.db.rows(

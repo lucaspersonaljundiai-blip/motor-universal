@@ -233,8 +233,9 @@ def main(argv=None):
             print(("OK      " if x.available() else "FALTA   ") + n + ("" if x.available() else " -> " + need.get(n, "ver config/adapters.json")))
         coders = [n for n in ok if reg[n].can("code")]; auds = [n for n in ok if reg[n].can("audit")]
         print(f"executores de código: {coders or 'NENHUM'} | auditores: {auds or 'NENHUM'}")
-        print("independência: " + ("ok" if len({*coders, *auds}) >= 2 else "INSUFICIENTE (precisa de >= 2 agentes distintos)"))
-        return 0 if coders and len({*coders, *auds}) >= 2 else 3
+        independent = any(reg[a].independent_of(reg[c]) for c in coders for a in auds)
+        print("independência: " + ("ok" if independent else "INSUFICIENTE (precisa de >= 2 agentes distintos)"))
+        return 0 if independent else 3
     elif a.cmd == "serve":
         srv = dashboard.make_server(db, reg); print(f"http://127.0.0.1:8765/?token={srv.token}"); print("token de admin (ações; informe quando o painel pedir):", srv.admin_token); srv.serve_forever()
     return 0
