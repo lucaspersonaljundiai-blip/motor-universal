@@ -4,7 +4,7 @@ Estados de tarefa: ready -> running -> (ready | blocked | awaiting_audit | await
 'done' exige: testes aprovados + auditoria independente aprovada + evidência + commit publicado e confirmado.
 """
 from __future__ import annotations
-import hashlib, json, os, re, socket, subprocess, time, uuid
+import hashlib, json, os, re, socket, subprocess, sys, time, uuid
 
 from . import adapters, audit_diff, authz, issues, planner, sandbox, security, states, vcs, watchdog
 from .adapters import run_monitored
@@ -63,7 +63,7 @@ class Engine:
         self.cfg = {"branch": "motor/work", "require_push": True, "use_vcs": True, "remote": "origin",
                     "instructions": [], "limits": {}, "stall_after": watchdog.STALL_AFTER,
                     "check_interval": watchdog.CHECK_INTERVAL, "executor_timeout": 1800,
-                    "protected_globs": ["tests/*", "test_*.py", "*/test_*.py"], **(config or {})}
+                    "protected_globs": ["tests/*", "acceptance/*", "test_*.py", "*/test_*.py"], **(config or {})}
         self.budget = Budget(db, self.cfg["limits"])
         adapters.ISOLATE.update({k: self.cfg[k] for k in ("max_processes", "max_memory_mb") if k in self.cfg})
         adapters.ISOLATE["enabled"] = self.cfg.get("job_isolation", True)
@@ -497,6 +497,7 @@ class Engine:
 
         test_out, test_ok = "", False
         if not problems:
+            tested = self._task_hashes(task["id"])      # lido ANTES dos testes: edição durante eles é detectada depois
             with self._alive(task["id"]):
                 test_out, test_ok = self._run_tests(spec, mon)
             if not test_ok and self.halted():       # testes interrompidos por pausa/emergência: não penaliza
@@ -521,8 +522,9 @@ class Engine:
         if problems:
             return self._on_failure(task, problems, fp, ws_hash, prev_hash, last_fail)
         # testes passaram: registrar evidência e ir para auditoria independente
-        ev = self._evidence(task["id"], "testes", test_out)
-        self.db.set_ctl(f"tested:{task['id']}", json.dumps(self._task_hashes(task["id"])))   # conteúdo exato que foi testado
+        # o hash vai no FIM: a evidência guarda só o final do texto quando ele é longo
+        ev = self._evidence(task["id"], "testes", f"{test_out}\nconteudo_sha256={self._digest(tested)}")
+        self.db.set_ctl(f"tested:{task['id']}", json.dumps(tested))   # conteúdo exato que foi testado
         self.db.update("tasks", task["id"], executor=ex.name)
         # passa à auditoria SEM soltar a lease: outro motor não pode auditar/publicar a mesma tarefa no intervalo
         if not watchdog.handoff_stage(self.db, task["id"], self.owner, "awaiting_audit", self.cfg.get("lease_ttl", watchdog.LEASE_TTL)):
@@ -552,13 +554,30 @@ class Engine:
         copy = sandbox.disposable_copy(self.workdir)     # testes rodam código do executor: nunca no projeto real
         try:
             log = self.cfg.get("test_log")
-            if log:         # acompanhamento ao vivo: um nome de teste por linha; o resultado é o mesmo
-                cmd = re.sub(r"-m unittest (discover )?(?!-v)", r"-m unittest \1-v ", cmd)
-            r = run_monitored(cmd, copy.path, security.clean_env(), None, spec.get("test_timeout", 600),
-                              mon.on_activity, self._halt_signal, shell=True, log=log)
+
+            def run(command):
+                if log:     # acompanhamento ao vivo: um nome de teste por linha; o resultado é o mesmo
+                    command = re.sub(r"-m unittest (discover )?(?!-v)", r"-m unittest \1-v ", command)
+                return run_monitored(command, copy.path, security.clean_env(), None, spec.get("test_timeout", 600),
+                                     mon.on_activity, self._halt_signal, shell=True, log=log)
+            r = run(cmd)
+            out, ok = r.output, r.ok
+            aceite = self._acceptance_cmd(copy.path)
+            if ok and aceite:       # o aceite roda sempre, na mesma cópia, qualquer que seja o test_cmd da tarefa
+                r = run(aceite)
+                out, ok = f"{out}\n--- aceite ---\n{r.output}", r.ok
         finally:
             copy.cleanup()
-        return security.redact(r.output), r.ok
+        return security.redact(out), ok
+
+    @staticmethod
+    def _acceptance_cmd(root):
+        """Comando da suíte de aceite (acceptance/) do projeto, ou None se ele não tem testes de aceite."""
+        top = os.path.join(root, "acceptance")
+        if not any(f.startswith("test") and f.endswith(".py") for _, _, files in os.walk(top) for f in files):
+            return None
+        pacote = " -t ." if os.path.isfile(os.path.join(top, "__init__.py")) else ""
+        return f'"{sys.executable}" -W ignore -m unittest discover -s acceptance{pacote}'
 
     def _alive(self, task_id=None):
         ttl = self.cfg.get("lease_ttl", watchdog.LEASE_TTL)
@@ -717,6 +736,7 @@ class Engine:
         else:
             prompt = "".join(prompt.rsplit("{DIFF}", 1))      # o marcador é o ÚLTIMO (texto fixo depois dele)
         h0, hw0 = security.tree_hash(adir), security.tree_hash(self.workdir)
+        audited = self._digest(self._task_hashes(task["id"]))   # conteúdo que o auditor vai ver
         if no_diff:
             res = adapters.Result(False, f"auditor só-texto sem o código da tarefa: {no_diff}")
         else:
@@ -755,6 +775,7 @@ class Engine:
         if not self._still_holds(task["id"]):
             return "duplicado-evitado"          # lease perdida durante a auditoria: o veredito não vale, outro motor decide
         self.db.insert("audits", task_id=task["id"], auditor=aud.name, verdict=verdict, notes=notes[-3000:], ts=time.time())
+        self._evidence(task["id"], "auditoria", f"auditor={aud.name} veredito={verdict}\nconteudo_sha256={audited}")
         for item in (fora if verdict != "inconclusivo" else []):     # OC135: achado fora do escopo vira ocorrência nova do motor
             issues.open_issue(self.db, "ERRO", f"Achado fora do escopo de {task['key']} (auditoria): {item}", "media",
                               owner="motor", fingerprint=f"aud-fora-{fingerprint(item)}",
@@ -911,6 +932,16 @@ class Engine:
         own = json.loads(self.db.get_ctl(f"files:{tid}") or "[]")
         return {p: security.hash_file(os.path.join(self.workdir, p)) for p in sorted(own)}
 
+    @staticmethod
+    def _digest(hashes):
+        return hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+
+    def _evidence_digest(self, tid, kind):
+        """Hash do conteúdo registrado na evidência mais recente do tipo (None se não há)."""
+        e = self.db.one("SELECT content FROM evidence WHERE task_id=? AND kind=? ORDER BY id DESC LIMIT 1", (tid, kind))
+        m = re.search(r"conteudo_sha256=([0-9a-f]{64})\s*\Z", (e or {}).get("content") or "")
+        return m.group(1) if m else None
+
     def _content_changed(self, task):
         """Arquivos da tarefa diferentes do que foi testado/auditado (ou sem registro: falha fechada)."""
         raw = self.db.get_ctl(f"tested:{task['id']}")
@@ -999,7 +1030,8 @@ class Engine:
                 return "duplicado-evitado"      # lease perdida após o commit local: o push fica com o novo dono
             # publica exatamente o SHA da tarefa (nada que alguém commitou depois) e confirma esse SHA no remoto
             ok, detail = vcs.push_and_confirm(self.workdir, self.cfg["remote"], sha=sha or None, work_branch=wb)
-            self._evidence(task["id"], "commit", f"sha={sha} publicação={ok} {detail}")
+            self._evidence(task["id"], "commit", f"sha={sha} publicação={ok} {detail}\n"
+                                                 f"conteudo_sha256={self._digest(self._task_hashes(task['id']))}")
             if not ok and self.cfg["require_push"]:
                 issues.open_issue(self.db, "PENDENCIA", f"Publicação não confirmada para {task['key']}: {detail}", "alta", task["id"],
                                   fingerprint=f"push-{task['id']}", criteria="Hash remoto igual ao HEAD local.")
@@ -1037,11 +1069,13 @@ class Engine:
                 # publicação: a evidência de commit MAIS RECENTE precisa confirmar publicação (falha fechada)
                 com = self.db.one("SELECT content FROM evidence WHERE task_id=? AND kind='commit' ORDER BY id DESC LIMIT 1", (t["id"],))
                 published = bool(com) and re.match(r"sha=\S* publica(?:ção|cao)=True(?:\s|$)", com["content"] or "") is not None
+                testado = self._evidence_digest(t["id"], "testes")      # testes/aceite e auditoria: mesmo conteúdo
+                bound = testado is not None and testado == self._evidence_digest(t["id"], "auditoria")
                 det.append({"task": t["key"], "state": t["state"], "audit": aud and aud["verdict"], "evidence": ev,
-                            "tests": tests, "published": published})
+                            "tests": tests, "published": published, "bound": bound})
             vcs_on = bool(self.cfg["use_vcs"])
             good = bool(ts) and all(d["state"] == "done" and d["audit"] == "aprovado" and d["evidence"] > 0
-                                    and d["tests"] > 0 and (d["published"] or not vcs_on) for d in det)
+                                    and d["tests"] > 0 and d["bound"] and (d["published"] or not vcs_on) for d in det)
             if r["mandatory"] and not good:
                 ok = False
             rows.append({"req": r["key"], "text": r["text"], "mandatory": bool(r["mandatory"]), "covered": good, "tasks": det})
