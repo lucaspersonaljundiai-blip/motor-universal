@@ -30,6 +30,18 @@ def is_quota(text, compiled=None):
     return any(__import__("re").search(p, text) for p in QUOTA)
 
 
+# Queda de conexão com o serviço da IA (Codex: "workspace routing discovery failed" / "Reconnecting"; Claude: sem resposta).
+# Como a cota: o agente fica indisponível por um tempo e a tentativa NÃO é gasta (não é falha de código).
+CONNECTION = [r"(?i)workspace routing discovery failed", r"(?i)\breconnecting\b", r"(?i)stream (?:disconnected|closed)",
+              r"(?i)connection (?:refused|reset|lost|error|closed|timed out)", r"(?i)\b(?:econnreset|econnrefused|enotfound|etimedout|eai_again)\b",
+              r"(?i)network (?:error|unreachable)", r"(?i)fetch failed", r"(?i)socket hang up", r"(?i)falha de conex[aã]o"]
+
+
+def is_connection(text):
+    """Serviço da IA inacessível por rede/conexão: indisponível temporariamente (não é falha de código)."""
+    return any(re.search(p, text) for p in CONNECTION)
+
+
 def classify_text(text, compiled):
     """'autenticacao' ou 'permissao' se a linha casar; senão None. Autenticação tem precedência."""
     for k in ("autenticacao", "permissao"):

@@ -23,6 +23,12 @@ def fingerprint(text: str) -> str:
     return hashlib.sha1(norm.encode()).hexdigest()[:12]
 
 
+def _connection_down(res, text):
+    """Executor/auditor caiu por queda de conexão com o serviço da IA (OC105): a execução não terminou e não é
+    falha de código. Só conta com saída de erro de rede; sucesso nunca conta, mesmo com 'reconnecting' no log."""
+    return not res.ok and res.killed in ("", "stall") and states.is_connection(text)
+
+
 class Engine:
     def __init__(self, db, registry, workdir, engine_dir=None, config=None):
         self.db, self.registry, self.workdir = db, registry, os.path.abspath(workdir)
@@ -275,12 +281,14 @@ class Engine:
         until = self.db.get_ctl(f"unavail:{a.name}")
         return a.available() and not (until and float(until) > time.time())
 
-    def _mark_unavailable(self, name, why):
-        secs = self.cfg.get("quota_backoff", 1800)
+    def _mark_unavailable(self, name, why, rede=False):
+        """Cota (padrão) ou queda de conexão (rede=True): agente indisponível por um tempo; a tentativa não é gasta."""
+        secs = self.cfg.get("network_backoff", 300) if rede else self.cfg.get("quota_backoff", 1800)
+        motivo, kind = ("queda de conexão com o serviço", "rede") if rede else ("limite de uso/cota", "quota")
         self.db.set_ctl(f"unavail:{name}", str(time.time() + secs)); self.db.event("executor_unavailable", None, name=name, why=why, secs=secs)
-        issues.open_issue(self.db, "PENDENCIA", f"{name} indisponível (limite de uso/cota): {why[:160]}", "alta", None,
-                          fingerprint=f"quota-{name}", owner="motor",
-                          criteria="Cota restabelecida; o motor volta a usar o agente sozinho após o período de espera.")
+        issues.open_issue(self.db, "PENDENCIA", f"{name} indisponível ({motivo}): {why[:160]}", "alta", None,
+                          fingerprint=f"{kind}-{name}", owner="motor",
+                          criteria="Cota ou conexão restabelecida; o motor volta a usar o agente sozinho após o período de espera.")
 
     def pick_executor(self, task, spec):
         fails = {}
@@ -351,7 +359,7 @@ class Engine:
         rejected = {}
         rejected_inj = []
         if sbx:
-            interrupted = res.killed in ("cancel", "permissao", "autenticacao") or states.is_quota(res.output)
+            interrupted = res.killed in ("cancel", "permissao", "autenticacao") or states.is_quota(res.output) or _connection_down(res, res.output)
             applied, rejected = ([], {}) if interrupted else sbx.sync_back(self.workdir, prot_globs, spec.get("allowed_paths", []),
                                                                          extra_immut, atomic=True)
             # arquivos gravados pelo executor e NÃO aplicados (imutável, protegido, escopo...) só existem na cópia:
@@ -395,6 +403,11 @@ class Engine:
         if not res.ok and not res.killed and states.is_quota(out):
             self._mark_unavailable(ex.name, out.strip()[-200:])
             watchdog.checkpoint(self.db, task["id"], note="executor sem cota; tarefa devolvida à fila", ws_hash=ws_hash)
+            watchdog.release(self.db, task["id"], self.owner, "ready")
+            return "executor-indisponivel"          # não gasta tentativa; outro executor/espera
+        if _connection_down(res, out):      # OC105: queda de conexão (Codex 'Reconnecting' / Claude sem resposta) não é tentativa
+            self._mark_unavailable(ex.name, out.strip()[-200:], rede=True)
+            watchdog.checkpoint(self.db, task["id"], note="queda de conexão com o executor; tarefa devolvida à fila", ws_hash=ws_hash)
             watchdog.release(self.db, task["id"], self.owner, "ready")
             return "executor-indisponivel"          # não gasta tentativa; outro executor/espera
         if res.killed in ("permissao", "autenticacao"):
@@ -673,6 +686,8 @@ class Engine:
         notes = security.redact(res.output)
         if not res.ok and states.is_quota(notes):
             self._mark_unavailable(aud.name, notes.strip()[-200:])
+        elif _connection_down(res, notes):
+            self._mark_unavailable(aud.name, notes.strip()[-200:], rede=True)
         # veredito só da resposta FINAL do auditor: a transcrição (stderr) pode ecoar arquivos e não decide nada
         answer = notes if res.stdout is None else security.redact(res.stdout)
         first = next((l for l in answer.splitlines() if l.strip()), "").strip().upper()
