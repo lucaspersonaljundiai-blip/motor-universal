@@ -143,7 +143,8 @@ def carregar_proxima(db, fila):
     O motor faz uma missão por vez, em ordem, então a engatada só começa quando a atual termina, sem espera."""
     if db.get_ctl("emergency") == "1" or db.get_ctl("paused") == "1":
         return None
-    abertas = db.one("SELECT COUNT(DISTINCT mission_id) n FROM tasks WHERE state<>'done'")["n"]
+    # OC118: missão cujas tarefas esperam só o Lucas não está engatada (não segura a próxima da lista)
+    abertas = db.one("SELECT COUNT(DISTINCT mission_id) n FROM tasks WHERE state NOT IN ('done','blocked_human')")["n"]
     if abertas > ENGATADAS:
         return None
     for n in sorted(f for f in os.listdir(fila) if f.endswith(".json")):

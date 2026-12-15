@@ -105,7 +105,9 @@ class Engine:
             issues.request_human(self.db, "despesa", reason, "ampliar o limite exige Lucas")   # deduplicado
             return "limite"
         waiting = False
-        for t in self.db.rows("SELECT * FROM tasks WHERE mission_id=? AND state IN ('awaiting_audit','awaiting_push') ORDER BY prio", (m["id"],)):
+        # OC118: tarefa aprovada/testada de QUALQUER missão ativa segue; missão travada esperando o Lucas não segura a fila
+        for t in self.db.rows("SELECT t.* FROM tasks t JOIN missions g ON g.id=t.mission_id WHERE g.state='active' AND "
+                              "t.state IN ('awaiting_audit','awaiting_push') ORDER BY t.mission_id, t.prio, t.id"):
             if planner.pending_deps(self.db, t):
                 waiting = True          # dependente provisória: retida até as dependências serem aprovadas (nada é publicado antes)
                 continue
@@ -120,6 +122,11 @@ class Engine:
             return r
         self._diagnose(m)
         ready = planner.ready_tasks(self.db, m["id"], self.cfg.get("provisional", True))
+        if not ready:           # OC118: a missão mais antiga travada (tarefa esperando o Lucas) não segura a próxima
+            for o in self.db.rows("SELECT id FROM missions WHERE state='active' AND id<>? ORDER BY id", (m["id"],)):
+                outra = planner.ready_tasks(self.db, o["id"], self.cfg.get("provisional", True))
+                if outra:
+                    return self.run_task(outra[0])
         if not ready and waiting:
             return "pendente-externo"
         if not ready:
