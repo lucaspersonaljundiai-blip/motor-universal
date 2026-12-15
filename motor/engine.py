@@ -337,10 +337,15 @@ class Engine:
         self.budget.record(task["id"], ex.name, res.cost, res.seconds)
         problems = []
         rejected = {}
+        rejected_inj = []
         if sbx:
             interrupted = res.killed in ("cancel", "permissao", "autenticacao") or states.is_quota(res.output)
             applied, rejected = ([], {}) if interrupted else sbx.sync_back(self.workdir, prot_globs, spec.get("allowed_paths", []),
                                                                          extra_immut, atomic=True)
+            # arquivos gravados pelo executor e NÃO aplicados (imutável, protegido, escopo...) só existem na cópia:
+            # varre antes de apagá-la, senão a tentativa de injeção nesses arquivos nunca seria registrada
+            rejected_inj = security.scan_files_injection_matches(sbx.path, [k for k, v in rejected.items()
+                                                                            if v not in ("caminho", "link")])
             sbx.cleanup()
             # reversão incompleta: o arquivo pode ter ficado com conteúdo da tentativa; entra nos arquivos da tarefa
             touched = set(applied) | {k for k, v in rejected.items() if v == "reversao"}
@@ -401,6 +406,17 @@ class Engine:
             iid = issues.open_issue(self.db, "ERRO", f"Possível instrução maliciosa na saída/arquivos do executor (tratada como dado). Trecho: «{frag}»",
                                     "alta", task["id"], fingerprint=f"inj-{task['id']}")
             issues.note(self.db, iid, f"padrão {hit!r} casou no trecho: «{frag}»")
+        for rel, hit, frag in security.scan_files_injection_matches(self.workdir, touched):   # arquivos aplicados também
+            self.db.event("injection_suspected", task["id"], pattern=hit, arquivo=rel)
+            iid = issues.open_issue(self.db, "ERRO", f"Possível instrução maliciosa no arquivo {rel} gravado pelo executor (tratada como dado). Trecho: «{frag}»",
+                                    "alta", task["id"], fingerprint=f"inj-{task['id']}-{rel}"[:200])
+            issues.note(self.db, iid, f"padrão {hit!r} casou em {rel}: «{frag}»")
+        for rel, hit, frag in rejected_inj:   # arquivos rejeitados (não aplicados), lidos na cópia antes do descarte
+            self.db.event("injection_suspected", task["id"], pattern=hit, arquivo=rel, rejeitado=rejected.get(rel))
+            iid = issues.open_issue(self.db, "ERRO", f"Possível instrução maliciosa no arquivo {rel} gravado pelo executor e rejeitado "
+                                    f"({rejected.get(rel)}; tratada como dado). Trecho: «{frag}»",
+                                    "alta", task["id"], fingerprint=f"inj-{task['id']}-rej-{rel}"[:200])
+            issues.note(self.db, iid, f"padrão {hit!r} casou em {rel} (rejeitado): «{frag}»")
         tampered = security.diff_snapshot(self.workdir, protected)
         if tampered:
             problems.append(f"arquivos protegidos/testes alterados: {tampered}")

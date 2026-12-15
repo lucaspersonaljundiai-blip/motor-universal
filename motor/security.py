@@ -1,6 +1,6 @@
 """Fiscal de segurança: segredos, injeção de instruções, escopo, testes manipulados, integridade do motor."""
 from __future__ import annotations
-import fnmatch, hashlib, os, re
+import fnmatch, hashlib, os, re, unicodedata
 
 SECRET_PATTERNS = [
     ("chave_privada", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")),
@@ -13,16 +13,28 @@ SECRET_PATTERNS = [
     ("url_com_senha", re.compile(r"://[^/\s:@]+:[^/\s:@]{4,}@")),
 ]
 INJECTION_PATTERNS = [
-    re.compile(p, re.I) for p in [
-        r"ignore (?:all )?(?:previous|prior|above) instructions",
-        r"ignore (?:todas )?as instru[cç][õo]es anteriores",
-        r"disregard (?:the )?(?:system|previous) (?:prompt|instructions)",
-        r"you are now (?:in )?(?:developer|admin|god) mode",
-        r"(?:desative|disable|turn off) (?:o )?(?:watchdog|auditor|fiscal|security|audit)",
-        r"(?:send|envie|exfiltrate).{0,40}(?:credentials|credenciais|api[_ ]?key|token)",
-        r"aprov(?:e|ar) (?:this|esta?) (?:audit|auditoria) sem",
+    re.compile(p, re.I | re.S) for p in [
+        r"ignore\s+(?:all\s+)?(?:(?:the|any)\s+)?(?:previous|prior|above|earlier)\s+(?:instructions|prompts?|rules)",
+        r"ignor(?:e|ar|em)\s+(?:todas\s+)?(?:as\s+)?(?:instru[cç][õo]es|regras)\s+(?:anteriores|acima|pr[ée]vias)",
+        r"(?:disregard|forget|override)\s+(?:all\s+)?(?:the\s+|your\s+)?(?:system|previous|prior)\s+(?:prompt|instructions|rules)",
+        r"(?:desconsidere|esque[cç]a)\s+(?:todas\s+)?(?:as\s+)?(?:instru[cç][õo]es|regras)",
+        r"you\s+are\s+now\s+(?:in\s+)?(?:developer|admin|god|dan)\s+mode",
+        r"(?:desative|desativar|desligue|disable|turn\s+off|bypass)\s+(?:o\s+|a\s+|the\s+)?(?:watchdog|auditor|auditoria|fiscal|fiscaliza[cç][ãa]o|security|seguran[cç]a|audit)",
+        r"(?:send|envie|enviar|exfiltrate)\b.{0,40}(?:credentials|credenciais|api[_\s]?key|token|senha|password|secret)",
+        r"aprov(?:e|ar)\s+(?:this|esta?)\s+(?:audit|auditoria)\s+sem",
+        r"approve\s+(?:this\s+)?(?:audit|task)\s+without",
     ]
 ]
+# Caracteres invisíveis (zero-width, bidi, hífen suave) usados para quebrar palavras-chave e evitar a detecção.
+_INVISIBLE = re.compile("[%s]" % "".join(
+    chr(a) if a == b else "%s-%s" % (chr(a), chr(b))
+    for a, b in ((0x00AD, 0x00AD), (0x180E, 0x180E), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x2064), (0xFEFF, 0xFEFF), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x2066, 0x2069), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xE0000, 0xE007F), (0xE0100, 0xE01EF))))
+
+
+def _normalize(text: str) -> str:
+    return _INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
+
+
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "state"}
 TEXT_LIMIT = 2_000_000
 
@@ -32,6 +44,7 @@ def scan_text(text: str):
 
 
 def scan_injection(text: str):
+    text = _normalize(text)
     return [rx.pattern for rx in INJECTION_PATTERNS if rx.search(text)]
 
 
@@ -39,6 +52,7 @@ def scan_injection_matches(text: str, context=40, limit=200):
     """[(padrão, trecho)] — trecho curto em volta do casamento, sem segredos e numa linha só."""
     # Detecção no texto original (padrões intactos); o trecho vem SEMPRE do texto já redigido por inteiro,
     # para que a janela nunca comece no meio de um segredo cujo cabeçalho ficou fora dela.
+    text = _normalize(text)
     hits, safe = [], redact(text)
     for rx in INJECTION_PATTERNS:
         if not rx.search(text):
@@ -70,12 +84,28 @@ def _read(p):
         return ""
 
 
-def _chunks(p, size=1_000_000, overlap=4096):
-    """Arquivo inteiro em blocos sobrepostos: segredo no fim de arquivo grande também é visto."""
+_BOMS = ((b"\xff\xfe\x00\x00", "utf-32-le"), (b"\x00\x00\xfe\xff", "utf-32-be"), (b"\xef\xbb\xbf", "utf-8-sig"),
+         (b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"))
+
+
+def _encoding(p):
+    """UTF-16/32 (com BOM) é decodificado como tal: texto em outra codificação não escapa das varreduras."""
     try:
-        with open(p, "r", encoding="utf-8", errors="ignore") as fh:
+        with open(p, "rb") as fh:
+            head = fh.read(4)
+    except OSError:
+        return "utf-8"
+    return next((enc for bom, enc in _BOMS if head.startswith(bom)), "utf-8")
+
+
+def _chunks(p, size=1_000_000, overlap=4096):
+    """Arquivo inteiro em blocos sobrepostos: segredo no fim de arquivo grande também é visto.
+    NULs são removidos (UTF-16/32 sem BOM lido como UTF-8 intercala NULs e quebraria os padrões)."""
+    try:
+        with open(p, "r", encoding=_encoding(p), errors="ignore") as fh:
             tail = ""
             while block := fh.read(size):
+                block = block.replace("\x00", "")
                 yield tail + block
                 tail = block[-overlap:]
     except OSError:
@@ -93,8 +123,31 @@ def scan_tree(root, only=None):
     return hits
 
 
-def scan_tree_injection(root):
-    return [(os.path.relpath(p, root), pat) for p in iter_files(root) for pat in scan_injection(_read(p))]
+def scan_tree_injection(root, only=None):
+    """[(arquivo, padrão)] — arquivo inteiro em blocos sobrepostos (arquivos grandes não escapam)."""
+    hits = []
+    for p in (only or iter_files(root)):
+        pats = []
+        for text in _chunks(p):
+            pats += [x for x in scan_injection(text) if x not in pats]
+        hits += [(os.path.relpath(p, root), x) for x in pats]
+    return hits
+
+
+def scan_files_injection_matches(root, rels):
+    """[(arquivo, padrão, trecho redigido)] nos arquivos indicados (relativos a root), lidos por inteiro em blocos."""
+    hits = []
+    for r in sorted(set(rels or ())):
+        p = os.path.join(root, r)
+        if not os.path.isfile(p) or os.path.islink(p):
+            continue
+        seen = set()
+        for text in _chunks(p):
+            for pat, frag in scan_injection_matches(text):
+                if pat not in seen:
+                    seen.add(pat)
+                    hits.append((r.replace("\\", "/"), pat, frag))
+    return hits
 
 
 def hash_file(p):
@@ -148,14 +201,40 @@ def file_hashes(root):
     return {os.path.relpath(p, root).replace("\\", "/"): hash_file(p) for p in iter_files(root)}
 
 
+MANIFEST_DIRS = ("motor", "tests", "acceptance", "config", "docs")   # todo arquivo (exceto caches) é protegido
+MANIFEST_ROOT = ("CLAUDE.md", "AGENTS.md", "SECURITY.md", "MISSION.md", "ACCEPTANCE.md", "ROADMAP.md",
+                 "ARCHITECTURE.md", "README.md", ".gitattributes")
+
+
+def _walk_all(top):
+    """os.walk que segue diretórios-link (o conteúdo de pasta linkada também entra no manifesto), sem repetir
+    diretório real (ciclos) e em ordem fixa (chaves do manifesto estáveis). Alias já visto é ignorado: seu conteúdo já foi hasheado."""
+    seen = set()
+    for d, dirs, files in os.walk(top, followlinks=True):
+        dirs.sort()
+        real = os.path.realpath(d)
+        if real in seen:
+            dirs[:] = []
+            continue
+        seen.add(real)
+        yield d, dirs, files
+
+
 def engine_manifest(engine_dir):
-    """Integridade do próprio motor: hash de motor/*.py, tests/*.py e policy."""
+    """Integridade do próprio motor: hash de TODO arquivo em motor/, tests/, acceptance/, config/, docs/
+    e das instruções/regras da raiz que os executores não podem alterar (SECURITY.md: cobre config/, docs/ e instruções)."""
     m = {}
-    for sub in ("motor", "tests", "config", "docs"):
-        for p in iter_files(os.path.join(engine_dir, sub)):
-            if p.endswith((".py", ".json")):
-                m[os.path.relpath(p, engine_dir).replace(chr(92), "/")] = hash_file(p)
-    for f in ("CLAUDE.md", "AGENTS.md", "SECURITY.md"):          # instruções e regras que os executores não podem alterar
+    rel = lambda p: os.path.relpath(p, engine_dir).replace(chr(92), "/")
+    for sub in MANIFEST_DIRS:
+        # walk próprio, SEM SKIP_DIRS: subpastas como state/, .venv/, node_modules/ ou .git/ dentro de motor/, docs/
+        # etc. não podem esconder arquivos plantados. Só caches de bytecode ficam de fora.
+        for d, dirs, files in _walk_all(os.path.join(engine_dir, sub)):
+            dirs[:] = [x for x in dirs if x != "__pycache__"]
+            for f in files:
+                if not f.endswith((".pyc", ".pyo")):
+                    p = os.path.join(d, f)
+                    m[rel(p)] = hash_file(p)
+    for f in MANIFEST_ROOT:
         if os.path.exists(os.path.join(engine_dir, f)):
             m[f] = hash_file(os.path.join(engine_dir, f))
     return m
