@@ -48,16 +48,54 @@ def scan_injection(text: str):
     return [rx.pattern for rx in INJECTION_PATTERNS if rx.search(text)]
 
 
-def scan_injection_matches(text: str, context=40, limit=200):
+INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md", "SECURITY.md", "MISSION.md", "ACCEPTANCE.md")
+_LINE_PREFIX = re.compile(r"^(?:\s*(?:\d+\s*(?:\t|→|\|)|\d+\.|[>\-*+•|]))*")   # numeração, citação, marcador de lista
+_NEGATION = re.compile(r"\b(?:nunca|jamais|n[ãa]o|never|not|don't)\b", re.I)
+
+
+def _norm_line(line):
+    return " ".join(_LINE_PREFIX.sub("", line).split()).casefold()
+
+
+def trusted_lines(*roots):
+    """Linhas das instruções do projeto/motor, para reconhecer o eco delas. Ler ANTES de o executor rodar."""
+    lines = set()
+    for root in filter(None, roots):
+        for name in INSTRUCTION_FILES:
+            lines.update(_norm_line(x) for x in _normalize(_read(os.path.join(root, name))).splitlines())
+    lines.discard("")
+    return frozenset(lines)
+
+
+def _is_echo(text, m, trusted):
+    """Só é eco a PROIBIÇÃO copiada em linha(s) inteira(s): texto acrescentado, ou sem a negação, continua alertando."""
+    start = text.rfind("\n", 0, m.start()) + 1
+    end = text.find("\n", m.end())
+    block = text[start:end if end >= 0 else len(text)]
+    if not all(_norm_line(x) in trusted for x in block.splitlines()):
+        return False
+    sentence = re.split(r"[.!?;:](?=\s)", text[start:m.start()])[-1]
+    return bool(_NEGATION.search(sentence))
+
+
+def _first_alert(rx, text, trusted):
+    """Primeiro casamento que não é eco (examina também casamentos sobrepostos)."""
+    m = rx.search(text)
+    while m and trusted and _is_echo(text, m, trusted):
+        m = rx.search(text, m.start() + 1)
+    return m
+
+
+def scan_injection_matches(text: str, context=40, limit=200, trusted=frozenset()):
     """[(padrão, trecho)] — trecho curto em volta do casamento, sem segredos e numa linha só."""
     # Detecção no texto original (padrões intactos); o trecho vem SEMPRE do texto já redigido por inteiro,
     # para que a janela nunca comece no meio de um segredo cujo cabeçalho ficou fora dela.
     text = _normalize(text)
     hits, safe = [], redact(text)
     for rx in INJECTION_PATTERNS:
-        if not rx.search(text):
+        if not _first_alert(rx, text, trusted):
             continue
-        m = rx.search(safe)
+        m = _first_alert(rx, safe, trusted)
         if m:
             frag = safe[max(0, m.start() - context):m.end() + context]
         else:
@@ -134,7 +172,7 @@ def scan_tree_injection(root, only=None):
     return hits
 
 
-def scan_files_injection_matches(root, rels):
+def scan_files_injection_matches(root, rels, trusted=frozenset()):
     """[(arquivo, padrão, trecho redigido)] nos arquivos indicados (relativos a root), lidos por inteiro em blocos."""
     hits = []
     for r in sorted(set(rels or ())):
@@ -143,7 +181,7 @@ def scan_files_injection_matches(root, rels):
             continue
         seen = set()
         for text in _chunks(p):
-            for pat, frag in scan_injection_matches(text):
+            for pat, frag in scan_injection_matches(text, trusted=trusted):
                 if pat not in seen:
                     seen.add(pat)
                     hits.append((r.replace("\\", "/"), pat, frag))
