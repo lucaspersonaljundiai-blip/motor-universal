@@ -37,7 +37,8 @@ def candidatas(db):
     rows = db.rows("SELECT * FROM issues WHERE state IN ('open','in_progress') AND owner='motor' "
                    "AND task_id IS NULL")
     cob = _cobertas(db)
-    livres = [r for r in rows if r["id"] not in cob and r["state"] == "open"]
+    livres = [r for r in rows if r["id"] not in cob and r["state"] == "open"
+              and not (r["fingerprint"] or "").startswith(("quota-", "rede-"))]   # recurso externo: não há código a mudar
     return sorted(livres, key=lambda r: (-int(r["mandatory"] or 0), GRAVIDADE.get(r["severity"], 9), r["id"]))
 
 
