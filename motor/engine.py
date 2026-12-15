@@ -29,6 +29,34 @@ def _connection_down(res, text):
     return not res.ok and res.killed in ("", "stall") and states.is_connection(text)
 
 
+FORA_ESCOPO = "ACHADOS FORA DO ESCOPO"; DENTRO_ESCOPO = "FALHAS NO ESCOPO"
+
+
+def _split_auditoria(answer):
+    """OC135: separa a resposta do auditor em (justificativas do escopo/aceite, achados fora do escopo).
+    Achado fora do escopo vira ocorrência nova e não reprova a tarefa; só falha no escopo ou no aceite reprova."""
+    dentro, fora, solto, secao = [], [], [], ""
+    for linha in answer.splitlines():
+        s = linha.strip()
+        if not s or s.upper().startswith("VEREDITO:"):
+            continue
+        if re.match(rf"[\W_]*{FORA_ESCOPO}\b", s, re.I):
+            secao = "fora"
+        elif re.match(rf"[\W_]*{DENTRO_ESCOPO}\b", s, re.I):
+            secao = "dentro"
+        elif secao == "fora":
+            item = re.sub(r"^[-*\d.)\s]+", "", s).strip()
+            if item:
+                fora.append(item[:300])
+        elif secao == "dentro":
+            dentro.append(s)
+        else:
+            solto.append(s)         # preâmbulo/resumo sem seção: só vale como justificativa se não houver seções explícitas
+    if not fora and not dentro:
+        dentro = solto              # resposta sem seções (formato antigo): tudo é justificativa de escopo, como antes
+    return dentro, fora
+
+
 class Engine:
     def __init__(self, db, registry, workdir, engine_dir=None, config=None):
         self.db, self.registry, self.workdir = db, registry, os.path.abspath(workdir)
@@ -666,7 +694,10 @@ class Engine:
                   f"Tarefa: {task['title']}\n{spec.get('prompt', '')}\nArquivos: {files}\n"
                   f"Saída dos testes:\n{(tests or {}).get('content', '')[-3000:]}\n{{DIFF}}"
                   "Verifique requisito atendido, testes não manipulados e ausência de regressão/segredos. "
-                  "Primeira linha OBRIGATÓRIA: 'VEREDITO: APROVADO' ou 'VEREDITO: REPROVADO', depois as justificativas.")
+                  "Reprove (VEREDITO: REPROVADO) SOMENTE por falha no escopo desta tarefa ou no teste de aceite. "
+                  f"Achado novo fora desse escopo NÃO reprova: liste-o depois da linha '{FORA_ESCOPO}:', um por linha, começando com '- '. "
+                  f"Falhas do escopo/aceite vão depois da linha '{DENTRO_ESCOPO}:'. "
+                  "Primeira linha OBRIGATÓRIA: 'VEREDITO: APROVADO' ou 'VEREDITO: REPROVADO', depois as justificativas do escopo.")
         # auditor só-texto (sem acesso a arquivos): precisa receber o código mudado; sem o diff completo e limpo ele
         # NÃO é chamado e a auditoria fica inconclusiva (nunca aprovada às cegas)
         no_diff = ""
@@ -698,12 +729,15 @@ class Engine:
         # veredito só da resposta FINAL do auditor: a transcrição (stderr) pode ecoar arquivos e não decide nada
         answer = notes if res.stdout is None else security.redact(res.stdout)
         first = next((l for l in answer.splitlines() if l.strip()), "").strip().upper()
+        dentro, fora = _split_auditoria(answer)
         tampered = security.tree_hash(adir) != h0 or security.tree_hash(self.workdir) != hw0
         if not res.ok or tampered:
             verdict = "inconclusivo"
             notes = ("auditor modificou o workspace; auditoria inválida. " if tampered else "falha do auditor. ") + notes[-500:]
         elif first == "VEREDITO: APROVADO":
             verdict = "aprovado"
+        elif first == "VEREDITO: REPROVADO" and fora and not dentro:
+            verdict = "aprovado"            # OC135: reprovação só por achado fora do escopo não reprova; vira ocorrência
         else:
             verdict = "reprovado"
         if verdict != "inconclusivo":
@@ -711,6 +745,10 @@ class Engine:
         if not self._still_holds(task["id"]):
             return "duplicado-evitado"          # lease perdida durante a auditoria: o veredito não vale, outro motor decide
         self.db.insert("audits", task_id=task["id"], auditor=aud.name, verdict=verdict, notes=notes[-3000:], ts=time.time())
+        for item in (fora if verdict != "inconclusivo" else []):     # OC135: achado fora do escopo vira ocorrência nova do motor
+            issues.open_issue(self.db, "ERRO", f"Achado fora do escopo de {task['key']} (auditoria): {item}", "media",
+                              owner="motor", fingerprint=f"aud-fora-{fingerprint(item)}",
+                              criteria="Causa raiz corrigida, teste de regressão aprovado, evidência registrada.")
         if verdict == "aprovado":
             if not self.db.cas("UPDATE tasks SET state='awaiting_push' WHERE id=? AND lease_owner=? AND state='awaiting_audit'",
                                (task["id"], self._stage_owner())):
