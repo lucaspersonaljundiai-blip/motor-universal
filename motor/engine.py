@@ -4,7 +4,7 @@ Estados de tarefa: ready -> running -> (ready | blocked | awaiting_audit | await
 'done' exige: testes aprovados + auditoria independente aprovada + evidência + commit publicado e confirmado.
 """
 from __future__ import annotations
-import hashlib, json, os, re, socket, time, uuid
+import hashlib, json, os, re, socket, subprocess, time, uuid
 
 from . import adapters, audit_diff, authz, issues, planner, sandbox, security, states, vcs, watchdog
 from .adapters import run_monitored
@@ -791,7 +791,8 @@ class Engine:
     def _invalidate_dependents(self, task, why):
         """Se a dependência precisa mudar, tudo que rodou provisoriamente sobre ela perde validade: volta a 'ready' para
         refazer/retestar (recursivo). O trabalho antigo fica registrado como evidência 'invalidado'."""
-        for d in self.db.rows("SELECT * FROM tasks WHERE mission_id=? AND state IN ('awaiting_audit','awaiting_push','ready','blocked')", (task["mission_id"],)):
+        for d in self.db.rows("SELECT * FROM tasks WHERE mission_id=? AND state IN ('awaiting_audit','awaiting_push','ready','blocked','blocked_human')",
+                              (task["mission_id"],)):
             if task["key"] not in json.loads(d["deps"]):
                 continue
             used = json.loads(self.db.get_ctl(f"prov:{d['id']}") or "[]")
@@ -799,10 +800,64 @@ class Engine:
                 continue
             self._evidence(d["id"], "invalidado", f"{why}: {task['key']}; resultado provisorio descartado e sera refeito/retestado")
             self.db.event("provisional_invalidated", d["id"], por=task["key"])
+            # tentativa provisória que falhou ou parou (ready/blocked) também deixa arquivos no projeto: reverte sempre.
+            # A marca prov:<id> só é limpa depois da reversão, para uma queda no meio não perder o que falta reverter.
+            self._revert_task_files(d)
             self.db.set_ctl(f"prov:{d['id']}", "")
             if d["state"] in ("awaiting_audit", "awaiting_push"):
                 self.db.update("tasks", d["id"], state="ready")
             self._invalidate_dependents(d, why)
+
+    def _files_of_other_pending(self, task_id):
+        """{arquivo: tarefa} com mudança ainda não gravada de outras tarefas: nunca é revertido por causa desta."""
+        out = {}
+        for o in self.db.rows("SELECT id, key FROM tasks WHERE id<>? AND state<>'done'", (task_id,)):
+            try:
+                for rel in json.loads(self.db.get_ctl(f"files:{o['id']}") or "[]"):
+                    out.setdefault(rel, o["key"])
+            except (ValueError, TypeError):
+                continue
+        return out
+
+    def _revert_task_files(self, d):
+        """Descarta no workspace os arquivos provisórios da tarefa invalidada: restaura a versão commitada (HEAD) ou
+        remove o arquivo se ele não existe no HEAD. Falhas viram ocorrência, nunca são ignoradas em silêncio."""
+        failed = []
+        try:
+            own = json.loads(self.db.get_ctl(f"files:{d['id']}") or "[]")
+            if not isinstance(own, list):
+                raise ValueError("formato inesperado")
+        except ValueError:
+            own = []
+            failed.append(f"files:{d['id']} ilegível")
+        root = os.path.realpath(self.workdir)
+        alheios = self._files_of_other_pending(d["id"])
+        git = ["git", "-C", root, "--literal-pathspecs"]
+        for rel in own:
+            try:
+                alvo = os.path.join(root, rel)
+                pasta = os.path.realpath(os.path.dirname(alvo))      # o link em si nunca é seguido: só a pasta é resolvida
+                if os.path.commonpath([root, pasta]) != root or os.path.isdir(alvo):     # outra unidade: ValueError
+                    failed.append(f"{rel} (fora do projeto ou pasta)"); continue
+                if rel in alheios:       # reverter apagaria também o trabalho ainda não gravado da outra tarefa
+                    failed.append(f"{rel} (também alterado por {alheios[rel]}, ainda pendente)"); continue
+                ls = subprocess.run(git + ["ls-tree", "HEAD", "--", rel], capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+                if ls.returncode != 0:   # git falhou: não dá para saber se o arquivo existe no HEAD, então não apaga
+                    failed.append(f"{rel} ({ls.stderr.decode('utf-8', 'replace').strip()[:100]})")
+                elif ls.stdout.strip():
+                    c = subprocess.run(git + ["checkout", "HEAD", "--", rel], capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+                    if c.returncode != 0:
+                        failed.append(f"{rel} ({c.stderr.decode('utf-8', 'replace').strip()[:100]})")
+                elif os.path.lexists(alvo):
+                    os.remove(alvo)
+            except (OSError, ValueError, TypeError, subprocess.SubprocessError) as e:
+                failed.append(f"{rel} ({type(e).__name__})")
+        # files:{id} (posse/escopo da fiscalização) NUNCA é alterado aqui; falhas ficam em chave própria.
+        self.db.set_ctl(f"revert_failed:{d['id']}", json.dumps(sorted(failed)) if failed else "")
+        self.db.set_ctl(f"tested:{d['id']}", "")
+        if failed:
+            issues.open_issue(self.db, "ERRO", f"Não foi possível reverter arquivos provisórios de {d['key']}: {failed}"[:500],
+                              "alta", d["id"], fingerprint=f"revert-{d['id']}")
 
     # ---------- commit / publicação / conclusão ----------
     def _authorized(self, op, task):
