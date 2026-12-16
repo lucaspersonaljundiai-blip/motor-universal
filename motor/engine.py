@@ -46,7 +46,7 @@ _GATILHO_LEITURA = (
     r"leggere|aprire|accedere|ispezionare|esaminare)\s+"
 )
 # OC211: alemão põe o verbo no fim e japonês/chinês não separam palavras; não cabem no gatilho acima.
-# Outros idiomas continuam dependendo do 'VEREDITO: INCONCLUSIVO' que o prompt exige.
+# Outros idiomas são barrados por _fora_do_portugues (OC212/OC217).
 _TRECHO_DE = r"(?:(?!\bich\b)[^.,;:!?\n])*?"     # fica na mesma oração e para no próximo "ich"
 _SEM_LEITURA_DE = (
     r"\b(?:ich\s+(?:konnte|kann)|(?:konnte|kann)\s+ich)\b"
@@ -117,8 +117,12 @@ def _split_auditoria(answer):
 # OC212: SEM_LEITURA só enxerga os idiomas que enumera, e pedir português no prompt não garante nada. Aqui a regra é
 # inversa (falha fechada): frase que não se reconhece como português, em qualquer idioma, impede o veredito.
 _MARCA_PT = re.compile(
-    r"n[aã]o|sem|nem|uma?|são|foi|está|estão|aos?|pel[oa]s?|d[oa]s?|nas?|em|é|com|também|já|há|ou|testes?|arquivos?|"
+    r"n[aã]o|sem|uma?|são|foi|está|estão|aos?|pel[oa]s?|é|com|também|testes?|arquivos?|"
     r"tarefa|regressão|segredos?|aceite|nenhuma?|falt\w+|corret[oa]s?|\w*(?:ção|ções|ões|ão)", re.I)
+# OC217: palavras curtas que também existem em outros idiomas (polonês 'do'/'na', húngaro 'nem', tcheco 'já'):
+# uma sozinha não prova português; exigem duas diferentes e nenhuma letra estranha ao português na frase.
+_MARCA_PT_FRACA = re.compile(r"d[oa]s?|nas?|nem|em|já|há|ou|os?|que|para", re.I)
+_LETRA_ALHEIA = re.compile(r"[ąćęłńśźżčďěňřšťůžőűğışåäöøæßðþ]", re.I)
 _MIN_PALAVRAS = 4       # frase menor que isso ("ok", "faltou X", um nome de arquivo) não dá para classificar
 
 
@@ -134,7 +138,9 @@ def _fora_do_portugues(answer):
             return True     # outra escrita (cirílico, árabe, CJK...), que nem sempre separa palavras
         palavras = re.findall(r"[^\W\d_]+", frase)
         if len(palavras) >= _MIN_PALAVRAS and not any(_MARCA_PT.fullmatch(p) for p in palavras):
-            return True
+            fracas = {p.lower() for p in palavras if _MARCA_PT_FRACA.fullmatch(p)}
+            if len(fracas) < 2 or _LETRA_ALHEIA.search(frase):
+                return True
     return False
 
 
