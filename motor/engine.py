@@ -397,7 +397,7 @@ class Engine:
                 dep = f" Também esperam por ela: {', '.join(stuck)}." if stuck else ""
                 new = issues.request_human(self.db, "bloqueio",
                                            f"A tarefa {t['key']} parou: {self._cause(t)}.{dep} Aprovar libera um novo ciclo de tentativas "
-                                           f"(pedido {self.db.get_ctl('ciclo:%s' % t['id']) or 0}, missão {t['mission_id']}, "
+                                           f"(pedido {issues.NUMERO_PEDIDO}, missão {t['mission_id']}, "
                                            f"tarefa {t['id']})",
                                            "novas tentativas gastam mais cota: só Lucas libera", t["id"])
                 self.db.set_ctl(key, str(new))

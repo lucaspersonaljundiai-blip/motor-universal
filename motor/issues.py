@@ -76,19 +76,28 @@ def resolve(db, issue_id, evidence_id):
     set_state(db, issue_id, "resolved", f"evidência {evidence_id}")
 
 
+NUMERO_PEDIDO = "{numero_do_pedido}"      # marcador na descrição: vira o id do próprio pedido
+
+
 def request_human(db, kind, descr, why, task_id=None):
     """Autorização humana indispensável: registra pedido (com justificativa objetiva) + pendência dona 'lucas'.
     Deduplica pedidos pendentes idênticos. O motor segue com as tarefas independentes; não bloqueia o laço."""
-    ex = db.one("SELECT id FROM approvals WHERE state='pending' AND kind=? AND descr=?", (kind, descr))
+    ex = db.one("SELECT id FROM approvals WHERE state='pending' AND kind=? AND descr=REPLACE(?,?,CAST(id AS TEXT))",
+                (kind, descr, NUMERO_PEDIDO))
     if ex:
         return ex["id"]
-    from . import authz      # autorização já concedida e ainda válida: não pergunta de novo
+    from . import authz, watchdog      # autorização já concedida e ainda válida: não pergunta de novo
     cover = authz.find(db, kind, descr)
     if cover:
         authz.consume(db, cover)
-        return db.insert("approvals", kind=kind, descr=descr, state=f"approved:{cover['granted_by']}:autorizacao#{cover['id']}", ts=time.time())
-    aid = db.insert("approvals", kind=kind, descr=f"{descr} | justificativa: {why}", state="pending", ts=time.time())
-    db.exec("UPDATE approvals SET descr=? WHERE id=?", (descr, aid))   # chave de dedupe = descr limpa
+        with watchdog.transaction(db):     # o id só existe após o INSERT: o marcador nunca fica gravado
+            aid = db.insert("approvals", kind=kind, descr=descr, state=f"approved:{cover['granted_by']}:autorizacao#{cover['id']}", ts=time.time())
+            db.exec("UPDATE approvals SET descr=? WHERE id=?", (descr.replace(NUMERO_PEDIDO, str(aid)), aid))
+        return aid
+    with watchdog.transaction(db):
+        aid = db.insert("approvals", kind=kind, descr=f"{descr} | justificativa: {why}", state="pending", ts=time.time())
+        descr = descr.replace(NUMERO_PEDIDO, str(aid))
+        db.exec("UPDATE approvals SET descr=? WHERE id=?", (descr, aid))   # chave de dedupe = descr limpa
     open_issue(db, "PENDENCIA", f"Aguardando autorização humana ({kind}): {descr}. Justificativa: {why}", "alta", task_id,
                owner="lucas", fingerprint=f"human-{kind}-{descr}"[:200],
                criteria="Aprovação humana registrada em approvals (aprovada por Lucas).")
