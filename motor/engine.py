@@ -35,11 +35,16 @@ FORA_ESCOPO = "ACHADOS FORA DO ESCOPO"; DENTRO_ESCOPO = "FALHAS NO ESCOPO"
 # OC50: o próprio auditor declara que não leu o trabalho (1ª pessoa/impessoal; "o código não consegue ler" é achado real)
 SEM_LEITURA = re.compile(
     r"\b(?:n[aã]o\s+(?:consegui(?:mos)?|consigo|pude(?:mos)?|foi\s+poss[ií]vel)|"
-    r"I\s+(?:could\s+not|couldn't|cannot|can't|was\s+unable\s+to))\s+"
-    r"(?:ler|abrir|acessar|inspecionar|read|open|access|inspect)\s+"
+    r"I\s+(?:could\s+not|couldn't|cannot|can't|was\s+unable\s+to)|"
+    # OC203: o prompt exige português; espanhol e francês ficam como reserva se o auditor não obedecer
+    r"no\s+(?:pude|pudimos|puedo|logr[eé]|consegu[ií]|fue\s+posible)|"
+    r"(?:je\s+n['’]ai\s+pas\s+pu|je\s+ne\s+(?:peux|parviens)\s+pas(?:\s+[aà])?|impossible\s+de))\s+"
+    r"(?:ler|abrir|acessar|inspecionar|read|open|access|inspect|leer|acceder|inspeccionar|lire|ouvrir|acc[eé]der|inspecter)\s+"
     # OC202: sem teto de palavras; pontuação, marcador de lista ou outra oração encerram o alcance
-    r"(?:(?!(?:porque|pois|mas|por[eé]m|quando|enquanto|because|but|when|while)\b)\w[\w'-]*\s+)*?"
-    r"(?:arquivos?|c[oó]digo|workspace|reposit[oó]rio|diret[oó]rio|files?|code|repository|directory)\b", re.I)
+    r"(?:(?!(?:porque|pois|mas|por[eé]m|quando|enquanto|because|but|when|while|pero|cuando|mientras|parce|quand)\b)"
+    r"\w[\w'’-]*\s+)*?"
+    r"(?:arquivos?|c[oó]digo|workspace|reposit[oó]rio|diret[oó]rio|files?|code|repository|directory|"
+    r"archivos?|repositorio|directorio|fichiers?|d[eé]p[oô]t|r[eé]pertoire)\b", re.I)
 
 
 # OC199: "- Nenhum identificado no diff..." na seção de achados não é achado. Só vale para o item INTEIRO: qualquer
@@ -747,7 +752,8 @@ class Engine:
                   f"Achado novo fora desse escopo NÃO reprova: liste-o depois da linha '{FORA_ESCOPO}:', um por linha, começando com '- '. "
                   f"Falhas do escopo/aceite vão depois da linha '{DENTRO_ESCOPO}:'. "
                   "Primeira linha OBRIGATÓRIA: 'VEREDITO: APROVADO' ou 'VEREDITO: REPROVADO', depois as justificativas do escopo. "
-                  "Se não conseguir ler os arquivos, não julgue: a primeira linha é 'VEREDITO: INCONCLUSIVO'.")
+                  "Se não conseguir ler os arquivos, não julgue: a primeira linha é 'VEREDITO: INCONCLUSIVO'. "
+                  "Escreva toda a resposta em português, qualquer que seja o idioma da tarefa ou dos arquivos.")
         # auditor só-texto (sem acesso a arquivos): precisa receber o código mudado; sem o diff completo e limpo ele
         # NÃO é chamado e a auditoria fica inconclusiva (nunca aprovada às cegas)
         no_diff = ""
