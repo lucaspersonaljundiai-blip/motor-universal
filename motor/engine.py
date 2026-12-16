@@ -38,8 +38,31 @@ _GATILHO_LEITURA = (
     r"I\s+(?:could\s+not|couldn't|cannot|can't|was\s+unable\s+to)|"
     # OC203: o prompt exige português; espanhol e francês ficam como reserva se o auditor não obedecer
     r"no\s+(?:pude|pudimos|puedo|logr[eé]|consegu[ií]|fue\s+posible)|"
-    r"(?:je\s+n['’]ai\s+pas\s+pu|je\s+ne\s+(?:peux|parviens)\s+pas(?:\s+[aà])?|impossible\s+de))\s+"
-    r"(?:ler|abrir|acessar|inspecionar|read|open|access|inspect|leer|acceder|inspeccionar|lire|ouvrir|acc[eé]der|inspecter)\s+"
+    r"(?:je\s+n['’]ai\s+pas\s+pu|je\s+ne\s+(?:peux|parviens)\s+pas(?:\s+[aà])?|impossible\s+de)|"
+    # OC211: italiano
+    r"(?:non\s+(?:ho\s+potuto|posso|sono\s+(?:riuscit[oa]|stat[oa]\s+in\s+grado)|riesco|[eè]\s+stato\s+possibile)|"
+    r"impossibile)(?:\s+(?:ad?|di))?)\s+"
+    r"(?:ler|abrir|acessar|inspecionar|read|open|access|inspect|leer|acceder|inspeccionar|lire|ouvrir|acc[eé]der|inspecter|"
+    r"leggere|aprire|accedere|ispezionare|esaminare)\s+"
+)
+# OC211: alemão põe o verbo no fim e japonês/chinês não separam palavras; não cabem no gatilho acima.
+# Outros idiomas continuam dependendo do 'VEREDITO: INCONCLUSIVO' que o prompt exige.
+_TRECHO_DE = r"(?:(?!\bich\b)[^.,;:!?\n])*?"     # fica na mesma oração e para no próximo "ich"
+_SEM_LEITURA_DE = (
+    r"\b(?:ich\s+(?:konnte|kann)|(?:konnte|kann)\s+ich)\b"
+    r"(?=" + _TRECHO_DE + r"\bnicht\b)"
+    r"(?=" + _TRECHO_DE + r"\b(?:Datei(?:en)?|(?:Quell)?code|Repository|Verzeichnis(?:se)?|Arbeitsbereich|Workspace)\b)"
+    + _TRECHO_DE + r"\b(?:lesen|[öo]ffnen|zugreifen|einsehen|inspizieren)\b"
+)
+_INICIO_FRASE = r"(?:^|[。！？])[\s\-*\d.)]*"     # sem outro sujeito antes: "o código não lê arquivos" é achado real
+_SEM_LEITURA_JA = (
+    _INICIO_FRASE + r"(?:私(?:は|には)、?)?(?:ファイル|コード|リポジトリ|ディレクトリ|ワークスペース)(?:の(?:内容|中身))?(?:を|に|へ)"
+    r"(?:(?:読み込む|読み取る|読む|開く)ことが(?:でき(?:ません|なかった|ない))|"
+    r"(?:読め|読み込め|読み取れ|開け)(?:ません|なかった|ない)|アクセスでき(?:ません|なかった|ない))"
+)
+_SEM_LEITURA_ZH = (
+    _INICIO_FRASE + r"(?:我)?(?:无法|不能|未能|無法)(?:读取|访问|打开|查看|讀取|訪問|打開)(?:任何|这些|該|该)?"
+    r"(?:文件|代码|仓库|目录|工作区|檔案|程式碼)"
 )
 SEM_LEITURA = re.compile(
     _GATILHO_LEITURA +
@@ -47,10 +70,12 @@ SEM_LEITURA = re.compile(
     # OC210: um novo gatilho também encerra (a busca recomeça nele, com o mesmo resultado); assim cada trecho é
     # percorrido uma vez só, em vez de uma vez por gatilho anterior (custo quadrático em resposta longa sem alvo)
     r"(?:(?!(?:\w*[-'’])*?" + _GATILHO_LEITURA + r")"
-    r"(?!(?:porque|pois|mas|por[eé]m|quando|enquanto|because|but|when|while|pero|cuando|mientras|parce|quand)\b)"
+    r"(?!(?:porque|pois|mas|por[eé]m|quando|enquanto|because|but|when|while|pero|cuando|mientras|parce|quand|"
+    r"perch[eé]|ma|mentre)\b)"
     r"\w[\w'’-]*\s+)*?"
     r"(?:arquivos?|c[oó]digo|workspace|reposit[oó]rio|diret[oó]rio|files?|code|repository|directory|"
-    r"archivos?|repositorio|directorio|fichiers?|d[eé]p[oô]t|r[eé]pertoire)\b", re.I)
+    r"archivos?|repositorio|directorio|fichiers?|d[eé]p[oô]t|r[eé]pertoire|codice|cartella)\b"
+    r"|" + _SEM_LEITURA_DE + r"|" + _SEM_LEITURA_JA + r"|" + _SEM_LEITURA_ZH, re.I | re.M)
 
 
 # OC199: "- Nenhum identificado no diff..." na seção de achados não é achado. Só vale para o item INTEIRO: qualquer
