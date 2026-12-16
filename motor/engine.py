@@ -32,6 +32,14 @@ def _connection_down(res, text):
 FORA_ESCOPO = "ACHADOS FORA DO ESCOPO"; DENTRO_ESCOPO = "FALHAS NO ESCOPO"
 
 
+# OC50: o próprio auditor declara que não leu o trabalho (1ª pessoa/impessoal; "o código não consegue ler" é achado real)
+SEM_LEITURA = re.compile(
+    r"\b(?:n[aã]o\s+(?:consegui(?:mos)?|consigo|pude(?:mos)?|foi\s+poss[ií]vel)|"
+    r"I\s+(?:could\s+not|couldn't|cannot|can't|was\s+unable\s+to))\s+"
+    r"(?:ler|abrir|acessar|inspecionar|read|open|access|inspect)\s+(?:[\w'-]+\s+){0,3}?"
+    r"(?:arquivos?|c[oó]digo|workspace|reposit[oó]rio|diret[oó]rio|files?|code|repository|directory)\b", re.I)
+
+
 def _split_auditoria(answer):
     """OC135: separa a resposta do auditor em (justificativas do escopo/aceite, achados fora do escopo).
     Achado fora do escopo vira ocorrência nova e não reprova a tarefa; só falha no escopo ou no aceite reprova."""
@@ -725,7 +733,8 @@ class Engine:
                   "Reprove (VEREDITO: REPROVADO) SOMENTE por falha no escopo desta tarefa ou no teste de aceite. "
                   f"Achado novo fora desse escopo NÃO reprova: liste-o depois da linha '{FORA_ESCOPO}:', um por linha, começando com '- '. "
                   f"Falhas do escopo/aceite vão depois da linha '{DENTRO_ESCOPO}:'. "
-                  "Primeira linha OBRIGATÓRIA: 'VEREDITO: APROVADO' ou 'VEREDITO: REPROVADO', depois as justificativas do escopo.")
+                  "Primeira linha OBRIGATÓRIA: 'VEREDITO: APROVADO' ou 'VEREDITO: REPROVADO', depois as justificativas do escopo. "
+                  "Se não conseguir ler os arquivos, não julgue: a primeira linha é 'VEREDITO: INCONCLUSIVO'.")
         # auditor só-texto (sem acesso a arquivos): precisa receber o código mudado; sem o diff completo e limpo ele
         # NÃO é chamado e a auditoria fica inconclusiva (nunca aprovada às cegas)
         no_diff = ""
@@ -764,6 +773,9 @@ class Engine:
         if not res.ok or tampered:
             verdict = "inconclusivo"
             notes = ("auditor modificou o workspace; auditoria inválida. " if tampered else "falha do auditor. ") + notes[-500:]
+        elif first == "VEREDITO: INCONCLUSIVO" or SEM_LEITURA.search("\n".join(dentro)):
+            verdict = "inconclusivo"        # OC50: sem leitura não há julgamento, nem aprovação nem reprovação
+            notes = "auditor não conseguiu ler os arquivos. " + answer[:500]
         elif first == "VEREDITO: APROVADO":
             verdict = "aprovado"
         elif first == "VEREDITO: REPROVADO" and fora and not dentro:
