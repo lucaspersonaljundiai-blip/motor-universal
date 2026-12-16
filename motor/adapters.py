@@ -387,19 +387,21 @@ def detect_installed():
                     "audit_argv": [cl, "-p", "--permission-mode", "plan", "--no-session-persistence",
                                    "--allowedTools", "Read,Glob,Grep", "--disallowedTools", "Bash,Edit,Write,WebFetch,WebSearch",
                                    "--output-format", "json"],
-                    "capabilities": {"code": True, "audit": True, "plan": True, "vendor": "anthropic", "tools": ["editar", "shell"],
+                    "capabilities": {"code": True, "audit": False, "plan": True, "vendor": "anthropic", "tools": ["editar", "shell"],
                                      "permissions": ["workspace"], "limits": "login existente do CLI oficial"}})
     if cx:
         base = [cx, "exec", "--skip-git-repo-check", "--ephemeral", "--color", "never"]
         out.append({"name": "codex", "argv": [*base, "-s", "workspace-write", "-"], "audit_argv": [*base, "-s", "read-only", "-"],
-                    "capabilities": {"code": True, "audit": True, "plan": True, "vendor": "openai", "tools": ["editar", "shell"],
+                    "capabilities": {"code": True, "audit": False, "plan": True, "vendor": "openai", "tools": ["editar", "shell"],
                                      "permissions": ["workspace"], "limits": "login existente do CLI oficial"}})
     return out
 
 
 def load_registry(config_path=None):
     """config/adapters.json pode adicionar agentes futuros sem tocar no código:
-    [{"name":"x","argv":["x","run"],"capabilities":{"code":true,"vendor":"x"},"enabled":true}]"""
+    [{"name":"x","argv":["x","run"],"capabilities":{"code":true,"vendor":"x"},"enabled":true}]
+    Só a DeepSeek audita: na configuração real (pasta config, ou sem arquivo) nenhum outro agente recebe audit;
+    em qualquer pasta, Claude/Codex nunca auditam e o adaptador dela não é trocado por um comando."""
     reg = {a.name: a for a in default_registry()}
     if config_path and os.path.exists(config_path):
         entries = []
@@ -408,9 +410,20 @@ def load_registry(config_path=None):
             if os.path.exists(p):
                 with open(p, encoding="utf-8") as fh:
                     entries += json.load(fh)
-        if True:
-            for e in entries:
-                if not e.get("enabled", True):
-                    reg.pop(e["name"], None); continue
-                reg[e["name"]] = CommandAdapter(e["name"], e["argv"], e.get("capabilities", {}), e.get("vendor", ""), e.get("audit_argv"))
+        for e in entries:
+            if not e.get("enabled", True):
+                reg.pop(e["name"], None); continue
+            if e["name"] == DeepSeekAdapter.name:
+                continue        # o auditor não é substituível por configuração (desligar pode: a tarefa espera)
+            reg[e["name"]] = CommandAdapter(e["name"], e["argv"], e.get("capabilities", {}), e.get("vendor", ""), e.get("audit_argv"))
+    # regra em código (ordem do Lucas): vale com ou sem arquivo local
+    real = config_path is None or os.path.basename(os.path.dirname(os.path.abspath(config_path))).lower() == "config"
+    for a in reg.values():
+        if isinstance(a, DeepSeekAdapter):
+            continue
+        vendors = {str(v).strip().lower() for v in (getattr(a, "vendor", ""), a.capabilities.get("vendor", ""))}
+        # fora da configuração real pode haver outro auditor, nunca Claude/Codex (nem sob outro nome)
+        if (real or a.name in ("claude-code", "codex") or vendors & {"anthropic", "openai"}
+                or a.identity() & {"claude", "claude-code", "codex"}):
+            a.capabilities = {**a.capabilities, "audit": False}
     return reg
