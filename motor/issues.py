@@ -22,15 +22,21 @@ _PEDE_TESTE = re.compile(
 _TAMBEM_DEFEITO = re.compile(
     r"\b(?:mas|por[eé]m|contudo|entretanto|porque|pois|al[eé]m\s+d\w+|o\s+que|bugs?|defeitos?)\b|,\s*e\s|"
     r"\be\s+(?:o|a)\s+(?:c[oó]digo|motor|fun[cç][aã]o|m[eé]todo|executor|auditor|painel)\b", re.I)
+# OC230: a redação é livre e a regex não a esgota; quem escreve o achado (o auditor) declara o tipo com esta marca.
+MARCA_SO_TESTE = "[SÓ TESTE]"
+_MARCADO = re.compile(r"^[\W_]*\[\s*s[oóÓ]\s+teste\s*\]", re.I)
 
 
 def so_pede_teste(achado):
-    """True só se TODAS as frases do achado pedem teste. Na dúvida é False: segue como defeito de código."""
-    texto = re.sub(r"`[^`\n]*`", " X ", achado or "")
+    """True se TODAS as frases pedem teste (a marca do auditor vale como pedido só para a primeira) e não há sinal
+    de defeito no código. Na dúvida é False: segue como defeito de código."""
+    marcado = _MARCADO.match(achado or "")
+    texto = re.sub(r"`[^`\n]*`", " X ", (achado or "")[marcado.end() if marcado else 0:])
     texto = re.sub(r"\S*(?:[/\\_]|\w[.:]\w)[^\s:;,.]*", " X ", texto)
     frases = [f.strip(" -*()[]\"'") for f in re.split(r"[.;:!?\n]+", texto)]
     frases = [f for f in frases if re.sub(r"\bX\b|[\W\d_]", "", f)]
-    return bool(frases) and all(_PEDE_TESTE.search(f) and not _TAMBEM_DEFEITO.search(f) for f in frases)
+    return bool(frases) and all(((marcado and i == 0) or _PEDE_TESTE.search(f)) and not _TAMBEM_DEFEITO.search(f)
+                                for i, f in enumerate(frases))
 
 
 def open_issue(db, kind, descr, severity="media", task_id=None, owner=None, criteria="",

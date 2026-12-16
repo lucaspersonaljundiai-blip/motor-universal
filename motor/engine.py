@@ -823,6 +823,7 @@ class Engine:
                   "Verifique requisito atendido, testes não manipulados e ausência de regressão/segredos. "
                   "Reprove (VEREDITO: REPROVADO) SOMENTE por falha no escopo desta tarefa ou no teste de aceite. "
                   f"Achado novo fora desse escopo NÃO reprova: liste-o depois da linha '{FORA_ESCOPO}:', um por linha, começando com '- '. "
+                  f"Se o achado só pede teste novo, sem defeito no código, comece-o com '- {issues.MARCA_SO_TESTE} '. "
                   f"Falhas do escopo/aceite vão depois da linha '{DENTRO_ESCOPO}:'. "
                   "Primeira linha OBRIGATÓRIA: 'VEREDITO: APROVADO' ou 'VEREDITO: REPROVADO', depois as justificativas do escopo. "
                   "Se não conseguir ler os arquivos, não julgue: a primeira linha é 'VEREDITO: INCONCLUSIVO'. "
