@@ -33,15 +33,21 @@ FORA_ESCOPO = "ACHADOS FORA DO ESCOPO"; DENTRO_ESCOPO = "FALHAS NO ESCOPO"
 
 
 # OC50: o próprio auditor declara que não leu o trabalho (1ª pessoa/impessoal; "o código não consegue ler" é achado real)
-SEM_LEITURA = re.compile(
+_GATILHO_LEITURA = (
     r"\b(?:n[aã]o\s+(?:consegui(?:mos)?|consigo|pude(?:mos)?|foi\s+poss[ií]vel)|"
     r"I\s+(?:could\s+not|couldn't|cannot|can't|was\s+unable\s+to)|"
     # OC203: o prompt exige português; espanhol e francês ficam como reserva se o auditor não obedecer
     r"no\s+(?:pude|pudimos|puedo|logr[eé]|consegu[ií]|fue\s+posible)|"
     r"(?:je\s+n['’]ai\s+pas\s+pu|je\s+ne\s+(?:peux|parviens)\s+pas(?:\s+[aà])?|impossible\s+de))\s+"
     r"(?:ler|abrir|acessar|inspecionar|read|open|access|inspect|leer|acceder|inspeccionar|lire|ouvrir|acc[eé]der|inspecter)\s+"
+)
+SEM_LEITURA = re.compile(
+    _GATILHO_LEITURA +
     # OC202: sem teto de palavras; pontuação, marcador de lista ou outra oração encerram o alcance
-    r"(?:(?!(?:porque|pois|mas|por[eé]m|quando|enquanto|because|but|when|while|pero|cuando|mientras|parce|quand)\b)"
+    # OC210: um novo gatilho também encerra (a busca recomeça nele, com o mesmo resultado); assim cada trecho é
+    # percorrido uma vez só, em vez de uma vez por gatilho anterior (custo quadrático em resposta longa sem alvo)
+    r"(?:(?!(?:\w*[-'’])*?" + _GATILHO_LEITURA + r")"
+    r"(?!(?:porque|pois|mas|por[eé]m|quando|enquanto|because|but|when|while|pero|cuando|mientras|parce|quand)\b)"
     r"\w[\w'’-]*\s+)*?"
     r"(?:arquivos?|c[oó]digo|workspace|reposit[oó]rio|diret[oó]rio|files?|code|repository|directory|"
     r"archivos?|repositorio|directorio|fichiers?|d[eé]p[oô]t|r[eé]pertoire)\b", re.I)
