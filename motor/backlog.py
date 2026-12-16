@@ -160,7 +160,11 @@ def carregar_proxima(db, fila):
     if db.get_ctl("emergency") == "1" or db.get_ctl("paused") == "1":
         return None
     # OC118: missão cujas tarefas esperam só o Lucas não está engatada (não segura a próxima da lista)
-    abertas = db.one("SELECT COUNT(DISTINCT mission_id) n FROM tasks WHERE state NOT IN ('done','blocked_human')")["n"]
+    # nem a de tarefa guardada: travada e com o pedido de nova chance já recusado (só anda se alguém decidir de novo)
+    abertas = db.one("SELECT COUNT(DISTINCT t.mission_id) n FROM tasks t WHERE t.state NOT IN ('done','blocked_human') "
+                     "AND NOT (t.state='blocked' AND EXISTS (SELECT 1 FROM control k JOIN approvals a "
+                     "ON CAST(a.id AS TEXT)=k.value WHERE k.key='bloqueio:' || CAST(t.id AS TEXT) "
+                     "AND a.state LIKE 'rejected%'))")["n"]
     if abertas > ENGATADAS:
         return None
     for n in sorted(f for f in os.listdir(fila) if f.endswith(".json")):
