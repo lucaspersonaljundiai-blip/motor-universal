@@ -560,6 +560,10 @@ class Engine:
             problems.append(f"executor encerrado: {res.killed}")
         elif not res.ok:
             problems.append(f"executor retornou erro (rc={res.returncode})")
+        if not json.loads(self.db.get_ctl(f"files:{task['id']}") or "[]"):
+            # OC225: sem arquivo alterado, a resposta final é a única explicação do que aconteceu
+            final = security.redact(res.output if res.stdout is None else res.stdout).strip()
+            self._evidence(task["id"], "resposta-executor", final or "(sem resposta)")
         if not self.integrity_ok():
             watchdog.release(self.db, task["id"], self.owner, "blocked")
             return "emergência"
@@ -880,9 +884,11 @@ class Engine:
         self.db.insert("audits", task_id=task["id"], auditor=aud.name, verdict=verdict, notes=notes[-3000:], ts=time.time())
         self._evidence(task["id"], "auditoria", f"auditor={aud.name} veredito={verdict}\nconteudo_sha256={audited}")
         for item in (fora if verdict != "inconclusivo" else []):     # OC135: achado fora do escopo vira ocorrência nova do motor
+            revisao = issues.so_pede_teste(item)    # OC225: o motor não cria testes; vira revisão humana, não missão
             issues.open_issue(self.db, "ERRO", f"Achado fora do escopo de {task['key']} (auditoria): {item}", "media",
-                              owner="motor", fingerprint=f"aud-fora-{fingerprint(item)}",
-                              criteria="Causa raiz corrigida, teste de regressão aprovado, evidência registrada.")
+                              owner="lucas" if revisao else "motor", fingerprint=f"aud-fora-{fingerprint(item)}",
+                              criteria="Revisão humana: escrever o teste pedido." if revisao else
+                              "Causa raiz corrigida, teste de regressão aprovado, evidência registrada.")
         if verdict != "inconclusivo":
             self.db.set_ctl(f"semarq:{task['id']}", "0")
         if verdict == "aprovado":
@@ -922,10 +928,16 @@ class Engine:
     def _escalate_no_files(self, task, n):
         """Sem arquivo alterado, repetir a auditoria não muda nada: a tarefa para e vira pedido humano. Nada é aprovado;
         o pedido aprovado por Lucas só devolve a tarefa a 'ready' (refaz, retesta e audita de novo)."""
+        ev = self.db.one("SELECT content FROM evidence WHERE task_id=? AND kind='resposta-executor' ORDER BY id DESC LIMIT 1",
+                         (task["id"],))
+        audit = self.db.one("SELECT notes FROM audits WHERE task_id=? ORDER BY id DESC LIMIT 1", (task["id"],))
+        resposta, motivo = (" ".join(((r or {}).get(k) or "(sem registro)").split())[-500:]
+                            for r, k in ((ev, "content"), (audit, "notes")))
         aid = issues.request_human(self.db, "auditoria",
                                    f"A tarefa {task['key']} (missão {task['mission_id']}, tarefa {task['id']}) não alterou nenhum "
                                    f"arquivo e a auditoria ficou inconclusiva {n} vezes. Aprovar libera uma nova execução; "
-                                   "não aprova o trabalho",
+                                   f"não aprova o trabalho. Resposta do executor: «{resposta}». "
+                                   f"Motivo da auditoria inconclusiva: «{motivo}»",
                                    "repetir a auditoria sozinho não resolve e gasta cota", task["id"])
         self.db.set_ctl(f"human:{task['id']}", str(aid))
         if not self.db.cas("UPDATE tasks SET state='blocked_human' WHERE id=? AND lease_owner=? AND state='awaiting_audit'",

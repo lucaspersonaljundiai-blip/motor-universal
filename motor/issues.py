@@ -1,10 +1,36 @@
 """Gerenciador de ERROS, PENDÊNCIAS e LACUNAS. Não existe API de exclusão: ocorrências só mudam de estado."""
 from __future__ import annotations
-import hashlib, json, time
+import hashlib, json, re, time
 
 KINDS = ("ERRO", "PENDENCIA", "LACUNA")
 SEV = {"critica": 0, "alta": 1, "media": 2, "baixa": 3}
 OPEN_STATES = ("open", "in_progress", "blocked")
+
+# OC225: achado que só pede teste novo. O motor não pode criar testes (são protegidos): é revisão humana.
+_PEDE_TESTE = re.compile(
+    r"^(?:(?:ainda|tamb[eé]m)\s+)?(?:"
+    r"(?:falta(?:m|ndo)?|faltou|n[aã]o\s+(?:h[aá]|existem?)|aus[eê]ncia\s+de|adicionar|criar|escrever|incluir|acrescentar)\s+"
+    r"(?:(?:um|uma|o|os|nenhum|novos?|algum)\s+)?(?:casos?\s+de\s+)?testes?\b"
+    r"|(?:nenhum\s+teste|sem\s+testes?\s+(?:de|para|que))\b"
+    r"|cobertura\s+de\s+testes?\s+(?:ausente|insuficiente|faltando)"
+    r"|(?:os?\s+testes?|a\s+su[ií]te)\b[^,]*?\bn[aã]o\s+(?:cobrem?|exercitam?|verificam?|testam?)\b)"
+    r"|\bn[aã]o\s+(?:tem|t[eê]m|possui|possuem)\s+(?:nenhum\s+)?testes?\b"
+    r"|\bn[aã]o\s+(?:[eé]|est[aá]|s[aã]o|est[aã]o|foi)\s+"
+    r"(?:testad[oa]s?\b|cobert[oa]s?\s+(?:por\s+(?:nenhum\s+)?|pelos?\s+)testes?\b)"
+    r"|\bsem\s+(?:cobertura\s+de\s+)?testes?\s*$", re.I)
+# sinal de que, além do teste, há algo a dizer sobre o código
+_TAMBEM_DEFEITO = re.compile(
+    r"\b(?:mas|por[eé]m|contudo|entretanto|porque|pois|al[eé]m\s+d\w+|o\s+que|bugs?|defeitos?)\b|,\s*e\s|"
+    r"\be\s+(?:o|a)\s+(?:c[oó]digo|motor|fun[cç][aã]o|m[eé]todo|executor|auditor|painel)\b", re.I)
+
+
+def so_pede_teste(achado):
+    """True só se TODAS as frases do achado pedem teste. Na dúvida é False: segue como defeito de código."""
+    texto = re.sub(r"`[^`\n]*`", " X ", achado or "")
+    texto = re.sub(r"\S*(?:[/\\_]|\w[.:]\w)[^\s:;,.]*", " X ", texto)
+    frases = [f.strip(" -*()[]\"'") for f in re.split(r"[.;:!?\n]+", texto)]
+    frases = [f for f in frases if re.sub(r"\bX\b|[\W\d_]", "", f)]
+    return bool(frases) and all(_PEDE_TESTE.search(f) and not _TAMBEM_DEFEITO.search(f) for f in frases)
 
 
 def open_issue(db, kind, descr, severity="media", task_id=None, owner=None, criteria="",

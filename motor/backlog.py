@@ -32,12 +32,26 @@ def _cobertas(db):
     return out
 
 
+def _achado_so_de_teste(r):
+    """Achado de auditoria (registrado antes da OC225 como do motor) que só pede teste novo."""
+    return ((r["fingerprint"] or "").startswith("aud-fora-")
+            and issues.so_pede_teste(r["descr"].split("(auditoria): ", 1)[-1]))
+
+
+def _entregar_a_revisao(db):
+    for r in db.rows("SELECT * FROM issues WHERE state='open' AND owner='motor' AND task_id IS NULL"):
+        if _achado_so_de_teste(r):
+            db.update("issues", r["id"], owner="lucas")
+            issues.note(db, r["id"], "só pede teste novo: fica para a revisão humana")
+
+
 def candidatas(db):
     """Ocorrências que o próprio motor pode resolver, da mais grave para a menos grave."""
     rows = db.rows("SELECT * FROM issues WHERE state IN ('open','in_progress') AND owner='motor' "
                    "AND task_id IS NULL")
     cob = _cobertas(db)
     livres = [r for r in rows if r["id"] not in cob and r["state"] == "open"
+              and not _achado_so_de_teste(r)     # OC225: missão impossível; fica para a revisão humana
               and not (r["fingerprint"] or "").startswith(("quota-", "rede-"))]   # recurso externo: não há código a mudar
     return sorted(livres, key=lambda r: (-int(r["mandatory"] or 0), GRAVIDADE.get(r["severity"], 9), r["id"]))
 
@@ -51,7 +65,7 @@ def arquivos_citados(texto):
     return vistos
 
 
-FORMATO = 2   # muda quando o jeito de montar a missao muda: a lista e refeita na hora
+FORMATO = 3  # muda quando o jeito de montar a missao muda: a lista e refeita na hora
 
 
 def criterio_do_motor(criterio):
@@ -88,6 +102,7 @@ def missao_de(r):
 
 def refazer(db, fila):
     """Regrava a pasta da fila se as ocorrências mudaram. Devolve True se refez."""
+    _entregar_a_revisao(db)
     lista = candidatas(db)
     assinatura = hashlib.sha256(json.dumps([FORMATO] + [(r["id"], r["severity"], r["descr"], r["criteria"]) for r in lista]).encode()).hexdigest()
     os.makedirs(fila, exist_ok=True)
