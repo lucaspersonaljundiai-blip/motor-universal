@@ -3,7 +3,7 @@
 e atualizar o motor passa a ser um ato explícito e rastreável (commit -> release -> guarda reinicia o daemon).
 Só conteúdo COMMITADO (e portanto já varrido contra segredos) entra na release."""
 from __future__ import annotations
-import hashlib, io, json, os, subprocess, tempfile, zipfile
+import hashlib, io, json, os, shutil, subprocess, tempfile, time, zipfile
 
 
 class ReleaseError(Exception):
@@ -25,6 +25,12 @@ def current(state_dir):
         return None, None                          # nome inválido (vazio/traversal): CURRENT não aponta p/ release
     path = os.path.join(state_dir, "releases", short)
     return (short, path) if os.path.isdir(path) else (None, None)
+
+
+def had_release(state_dir):
+    """True se alguma release já foi promovida aqui: sem CURRENT, isso é perda do controle, não modo árvore (OC38)."""
+    base = os.path.join(state_dir, "releases")
+    return any(os.path.lexists(os.path.join(base, n)) for n in ("PROMOVIDA", "PREVIOUS", "BAD"))
 
 
 def _files(root):
@@ -159,12 +165,20 @@ def create(repo, state_dir):
         raise ReleaseError("repositório sem commits")
     short = r.stdout.strip()[:12]
     dest = os.path.join(state_dir, "releases", short)
+    if os.path.isdir(dest) and not os.path.lexists(_seal_path(state_dir, short)):
+        # OC38: pasta sem selo (queda no meio da criação) não é confiável: sai do caminho e é refeita do commit
+        try:
+            os.replace(dest, f"{dest}.semselo-{time.time_ns()}")
+        except OSError as e:
+            raise ReleaseError(f"release {short} sem selo e em uso: {e}")
     if not os.path.isdir(dest):
         z = subprocess.run(["git", "-C", repo, "archive", "--format=zip", "HEAD"], capture_output=True)
         if z.returncode != 0:
             raise ReleaseError("git archive falhou")
         tmp = dest + ".tmp"
-        os.makedirs(tmp, exist_ok=True)
+        if os.path.lexists(tmp):
+            shutil.rmtree(tmp)                        # sobra de uma criação interrompida: não entra no manifesto
+        os.makedirs(tmp)
         with zipfile.ZipFile(io.BytesIO(z.stdout)) as zf:
             for name in zf.namelist():
                 target = os.path.abspath(os.path.join(tmp, name))
@@ -174,8 +188,9 @@ def create(repo, state_dir):
         man = build_manifest(tmp)
         with open(os.path.join(tmp, "MANIFEST.json"), "w", encoding="utf-8") as fh:
             json.dump(man, fh, sort_keys=True)
-        os.replace(tmp, dest)
+        # OC38: selo ANTES de mover a pasta; uma queda entre os dois deixa só um selo sem pasta, que é refeito
         _write(state_dir, short + ".seal", hashlib.sha256(json.dumps(man, sort_keys=True).encode()).hexdigest())
+        os.replace(tmp, dest)
     bad = verify(state_dir, short)
     if bad:                                           # nunca promove release que não passa na validação
         raise ReleaseError(f"release {short} reprovada na validacao: {bad[:3]}")
@@ -183,4 +198,5 @@ def create(repo, state_dir):
     if old and old != short:
         _write(state_dir, "PREVIOUS", old)
     _write(state_dir, "CURRENT", short)
+    _write(state_dir, "PROMOVIDA", "1")
     return short, dest
