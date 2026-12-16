@@ -117,7 +117,7 @@ def _split_auditoria(answer):
 # OC212: SEM_LEITURA só enxerga os idiomas que enumera, e pedir português no prompt não garante nada. Aqui a regra é
 # inversa (falha fechada): frase que não se reconhece como português, em qualquer idioma, impede o veredito.
 _MARCA_PT = re.compile(
-    r"n[aã]o|sem|uma?|são|foi|está|estão|aos?|pel[oa]s?|é|com|também|testes?|arquivos?|"
+    r"n[aã]o|sem|uma|são|foi|está|estão|aos?|pel[oa]s?|é|com|também|testes?|arquivos?|"
     r"tarefa|regressão|segredos?|aceite|nenhuma?|falt\w+|corret[oa]s?|\w*(?:ção|ções|ões|ão)|"
     # OC218: vocabulário usual de veredito curto. Só formas que o espanhol e o italiano não compartilham: terminação
     # genérica (-ado/-ido) aprovaria espanhol e reabriria a OC212.
@@ -125,8 +125,11 @@ _MARCA_PT = re.compile(
     r"(?:corrigid|aprovad|reprovad|resolvid|conferid|cumprid|mantid|executad)[oa]s?", re.I)
 # OC217: palavras curtas que também existem em outros idiomas (polonês 'do'/'na', húngaro 'nem', tcheco 'já'):
 # uma sozinha não prova português; exigem duas diferentes e nenhuma letra estranha ao português na frase.
-_MARCA_PT_FRACA = re.compile(r"d[oa]s?|nas?|nem|em|já|há|ou|os?|que|para", re.I)
-_LETRA_ALHEIA = re.compile(r"[ąćęłńśźżčďěňřšťůžőűğışåäöøæßðþ]", re.I)
+_MARCA_PT_FRACA = re.compile(r"d[oa]s?|nas?|nem|um|em|já|há|ou|os?|que|para", re.I)   # OC220: 'um' é alemão
+_LETRA_ALHEIA = re.compile(r"[ąćęłńśźżčďěňřšťůžőűğışåäöøæßðþñ]", re.I)
+# OC220: sem diacrítico (alemão, holandês, espanhol...) resta a grafia: k/w/y, consoante dobrada fora de rr/ss ou
+# final que o português não usa. Jargão ("commit", "diff") também casa, por isso só pesa contra as marcas fracas.
+_GRAFIA_ALHEIA = re.compile(r"[kwy]|([bcdfghjklmnpqtvxz])\1|[bcdfghjpqtv]$", re.I)
 _MIN_PALAVRAS = 4       # frase menor que isso ("ok", "faltou X", um nome de arquivo) não dá para classificar
 
 
@@ -142,8 +145,9 @@ def _fora_do_portugues(answer):
             return True     # outra escrita (cirílico, árabe, CJK...), que nem sempre separa palavras
         palavras = re.findall(r"[^\W\d_]+", frase)
         if len(palavras) >= _MIN_PALAVRAS and not any(_MARCA_PT.fullmatch(p) for p in palavras):
-            fracas = {p.lower() for p in palavras if _MARCA_PT_FRACA.fullmatch(p)}
-            if len(fracas) < 2 or _LETRA_ALHEIA.search(frase):
+            fracas = [p.lower() for p in palavras if _MARCA_PT_FRACA.fullmatch(p)]
+            alheias = sum(1 for p in palavras if len(p) > 1 and _GRAFIA_ALHEIA.search(p))
+            if len(set(fracas)) < 2 or alheias >= len(fracas) or _LETRA_ALHEIA.search(frase):
                 return True
     return False
 
