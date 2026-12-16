@@ -260,10 +260,10 @@ class Guard:
             return ["verificacao_falhou:" + type(e).__name__]
 
     def release_state(self):
-        """Estado de controle SEM efeitos colaterais: ('arvore', None) sem arquivo CURRENT; ('ok', short) release íntegra;
-        ('invalida', short|None) CURRENT corrompido/sem pasta, release adulterada ou BAD ilegível/marcado."""
+        """Estado de controle SEM efeitos colaterais: ('arvore', None) se nunca houve release; ('ok', short) release íntegra;
+        ('invalida', short|None) CURRENT perdido/corrompido/sem pasta, release adulterada ou BAD ilegível/marcado."""
         if not os.path.lexists(release.current_path(self.state)):
-            return "arvore", None
+            return ("invalida" if release.had_release(self.state) else "arvore"), None
         short = release.current(self.state)[0]
         if short is None:
             return "invalida", None
@@ -273,8 +273,8 @@ class Guard:
         """Valida a release atual ANTES de executar e devolve exatamente o que foi validado:
         ('arvore', None) | ('release', (short, path)) | None (nada seguro para rodar). Inválida -> rollback p/ PREVIOUS íntegra."""
         for _ in range(3):
-            if not os.path.lexists(release.current_path(self.state)):
-                return "arvore", None                        # sem arquivo CURRENT: modo árvore (desenvolvimento)
+            if not os.path.lexists(release.current_path(self.state)) and not release.had_release(self.state):
+                return "arvore", None                        # nunca houve release: modo árvore (desenvolvimento)
             short, path = release.current(self.state)
             bad = ["current_invalido"] if short is None else self._problems(short)
             if not bad:
