@@ -36,7 +36,9 @@ FORA_ESCOPO = "ACHADOS FORA DO ESCOPO"; DENTRO_ESCOPO = "FALHAS NO ESCOPO"
 SEM_LEITURA = re.compile(
     r"\b(?:n[aã]o\s+(?:consegui(?:mos)?|consigo|pude(?:mos)?|foi\s+poss[ií]vel)|"
     r"I\s+(?:could\s+not|couldn't|cannot|can't|was\s+unable\s+to))\s+"
-    r"(?:ler|abrir|acessar|inspecionar|read|open|access|inspect)\s+(?:[\w'-]+\s+){0,3}?"
+    r"(?:ler|abrir|acessar|inspecionar|read|open|access|inspect)\s+"
+    # OC202: sem teto de palavras; pontuação, marcador de lista ou outra oração encerram o alcance
+    r"(?:(?!(?:porque|pois|mas|por[eé]m|quando|enquanto|because|but|when|while)\b)\w[\w'-]*\s+)*?"
     r"(?:arquivos?|c[oó]digo|workspace|reposit[oó]rio|diret[oó]rio|files?|code|repository|directory)\b", re.I)
 
 
