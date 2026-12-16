@@ -40,6 +40,17 @@ SEM_LEITURA = re.compile(
     r"(?:arquivos?|c[oó]digo|workspace|reposit[oó]rio|diret[oó]rio|files?|code|repository|directory)\b", re.I)
 
 
+# OC199: "- Nenhum identificado no diff..." na seção de achados não é achado. Só vale para o item INTEIRO: qualquer
+# ressalva ou assunto concreto depois ("nenhum teste cobre X", "nenhum achado, mas ...") continua sendo achado.
+SEM_ACHADO = re.compile(
+    r"(?:n/?a|none|nada(?:\s+a\s+(?:relatar|reportar|declarar|apontar))?|"
+    r"(?:nenhum|nenhuma|n[aã]o\s+h[aá]|sem)(?:\s+(?:outros?|outras?|novos?|novas?))?"
+    r"(?:\s+(?:achados?|problemas?|itens|item|ocorr[eê]ncias?))?(?:\s+(?:novos?|novas?|adicionais|adicional))?"
+    r"(?:\s+fora\s+d[oe]\s+escopo)?(?:\s+(?:identificad|encontrad|observad|detectad|constatad)[oa]s?)?"
+    r"(?:\s+n[oa]s?\s+(?:diff|sa[ií]da|testes|c[oó]digo)(?:\s+(?:ou|e)\s+n[oa]s?\s+(?:diff|sa[ií]da|testes|c[oó]digo))?"
+    r"(?:\s+d[eo]s?\s+testes?)?(?:\s+(?:apresentad|analisad|fornecid)[oa]s?)?)?)", re.I)
+
+
 def _split_auditoria(answer):
     """OC135: separa a resposta do auditor em (justificativas do escopo/aceite, achados fora do escopo).
     Achado fora do escopo vira ocorrência nova e não reprova a tarefa; só falha no escopo ou no aceite reprova."""
@@ -54,7 +65,7 @@ def _split_auditoria(answer):
             secao = "dentro"
         elif secao == "fora":
             item = re.sub(r"^[-*\d.)\s]+", "", s).strip()
-            if item:
+            if item and not SEM_ACHADO.fullmatch(item.strip(" .;:!_`*()")):
                 fora.append(item[:300])
         elif secao == "dentro":
             dentro.append(s)
