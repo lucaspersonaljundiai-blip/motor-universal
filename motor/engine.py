@@ -54,7 +54,10 @@ _SEM_LEITURA_DE = (
     r"(?=" + _TRECHO_DE + r"\b(?:Datei(?:en)?|(?:Quell)?code|Repository|Verzeichnis(?:se)?|Arbeitsbereich|Workspace)\b)"
     + _TRECHO_DE + r"\b(?:lesen|[öo]ffnen|zugreifen|einsehen|inspizieren)\b"
 )
-_INICIO_FRASE = r"(?:^|[。！？])[\s\-*\d.)]*"     # sem outro sujeito antes: "o código não lê arquivos" é achado real
+# sem outro sujeito antes: "o código não lê arquivos" é achado real
+# OC216: o prefixo não atravessa linhas (cada uma já tem seu '^'); atravessando, muitas linhas só de marcadores sem
+# alvo eram percorridas de novo a partir de cada uma (custo quadrático)
+_INICIO_FRASE = r"(?:^|[。！？])(?:[^\S\n]|[\-*\d.)])*"
 _SEM_LEITURA_JA = (
     _INICIO_FRASE + r"(?:私(?:は|には)、?)?(?:ファイル|コード|リポジトリ|ディレクトリ|ワークスペース)(?:の(?:内容|中身))?(?:を|に|へ)"
     r"(?:(?:読み込む|読み取る|読む|開く)ことが(?:でき(?:ません|なかった|ない))|"
