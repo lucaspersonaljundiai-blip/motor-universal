@@ -114,6 +114,30 @@ def _split_auditoria(answer):
     return dentro, fora
 
 
+# OC212: SEM_LEITURA só enxerga os idiomas que enumera, e pedir português no prompt não garante nada. Aqui a regra é
+# inversa (falha fechada): frase que não se reconhece como português, em qualquer idioma, impede o veredito.
+_MARCA_PT = re.compile(
+    r"n[aã]o|sem|nem|uma?|são|foi|está|estão|aos?|pel[oa]s?|d[oa]s?|nas?|em|é|com|também|já|há|ou|testes?|arquivos?|"
+    r"tarefa|regressão|segredos?|aceite|nenhuma?|falt\w+|corret[oa]s?|\w*(?:ção|ções|ões|ão)", re.I)
+_MIN_PALAVRAS = 4       # frase menor que isso ("ok", "faltou X", um nome de arquivo) não dá para classificar
+
+
+def _fora_do_portugues(answer):
+    """True se alguma frase em prosa da resposta não é reconhecível como português. Código citado, caminhos,
+    identificadores, a linha do veredito e os cabeçalhos de seção não contam."""
+    texto = re.sub(r"```.*?```|`[^`\n]*`", " ", answer, flags=re.S)
+    texto = re.sub(rf"(?im)^\W*(?:VEREDITO:|{FORA_ESCOPO}|{DENTRO_ESCOPO}).*$", " ", texto)
+    texto = re.sub(r"\S*(?:[/\\_]|\w[.:]\w)\S*", " ", texto)
+    for frase in re.split(r"[.!?;:\n。！？]+", texto):
+        letras = [c for c in frase if c.isalpha()]
+        if sum(ord(c) > 0x24F for c in letras) > len(letras) / 2 and len(letras) >= _MIN_PALAVRAS:
+            return True     # outra escrita (cirílico, árabe, CJK...), que nem sempre separa palavras
+        palavras = re.findall(r"[^\W\d_]+", frase)
+        if len(palavras) >= _MIN_PALAVRAS and not any(_MARCA_PT.fullmatch(p) for p in palavras):
+            return True
+    return False
+
+
 class Engine:
     def __init__(self, db, registry, workdir, engine_dir=None, config=None):
         self.db, self.registry, self.workdir = db, registry, os.path.abspath(workdir)
@@ -826,6 +850,9 @@ class Engine:
         elif first == "VEREDITO: INCONCLUSIVO" or SEM_LEITURA.search("\n".join(dentro)):
             verdict = "inconclusivo"        # OC50: sem leitura não há julgamento, nem aprovação nem reprovação
             notes = "auditor não conseguiu ler os arquivos. " + answer[:500]
+        elif _fora_do_portugues(answer):
+            verdict = "inconclusivo"        # OC212: sem como conferir o que foi dito, não há aprovação nem reprovação
+            notes = "resposta do auditor fora do português exigido. " + answer[:500]
         elif first == "VEREDITO: APROVADO":
             verdict = "aprovado"
         elif first == "VEREDITO: REPROVADO" and fora and not dentro:
