@@ -99,7 +99,8 @@ class RecurrenceAndSwitchTests(Base):
         eng.run(max_steps=12)
         self.assertEqual(self.state("A"), "blocked"); self.assertEqual(self.state("B"), "done")
         self.assertTrue(e.db.rows("SELECT * FROM issues WHERE state='blocked'"))       # nada escondido
-        self.assertTrue(e.db.rows("SELECT * FROM approvals WHERE kind='bloqueio'"))
+        self.assertFalse(e.db.rows("SELECT * FROM approvals"))       # ordem do Lucas (17/12): deixada de lado, sem pedido a ele
+        self.assertTrue(e.db.rows("SELECT * FROM control WHERE key LIKE 'delado:%' AND value<>''"))
         rep = eng.coverage_audit(1); self.assertFalse(rep["complete"])
 
     def test_stagnation_detected_when_workspace_does_not_change(self):

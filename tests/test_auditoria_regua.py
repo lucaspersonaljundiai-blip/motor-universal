@@ -68,24 +68,21 @@ class Regua(unittest.TestCase):
         self.assertIn(ACHADO.replace("out.txt", "b.txt"), segundo)
         self.assertIn("SOMENTE", segundo)
 
-    def test_trava_na_terceira_reprovacao_e_chama_o_lucas_sem_gastar_mais(self):
+    def test_terceira_reprovacao_encerra_sem_chamar_o_lucas_e_sem_gastar_mais(self):
+        # ordem do Lucas (17/12): testes passam e o auditor reprova 3 vezes -> aprovada pela régua, reprovação anotada, nenhum pedido
         eng = self.motor(REPROVA + ACHADO, limits={"max_attempts_per_task": 9})
-        self.assertEqual([eng.step() for _ in range(3)], ["auditoria-reprovada", "auditoria-reprovada", "bloqueada"])
-        self.rodar(eng, 4)
-        self.assertEqual((self.tarefa()["state"], self.n_auditorias()), ("blocked", 3))
-        p = self.e.db.one("SELECT * FROM approvals WHERE kind='bloqueio'")
-        self.assertEqual(p["state"], "pending")
-        self.assertIn("gravar também a data", p["descr"])                        # o resumo diz o que falta
-        self.assertNotIn("limite de tentativas acabou", p["descr"])       # o painel só libera sozinho essa frase
-        from motor import issues
-        issues.approve(self.e.db, p["id"], by="lucas")                    # liberada por ele: novo ciclo de voltas
-        self.assertEqual(eng.step(), "auditoria-reprovada")
+        self.assertEqual([eng.step() for _ in range(2)], ["auditoria-reprovada", "auditoria-reprovada"])
+        eng.step(); self.rodar(eng, 4)
+        self.assertEqual((self.tarefa()["state"], self.n_auditorias()), ("done", 3))
+        self.assertIsNone(self.e.db.one("SELECT * FROM approvals"))
+        self.assertIn("gravar também a data", open(os.path.join(self.e.ws, "motor", "ANOTACOES.md"), encoding="utf-8").read())
 
     def test_codigo_igual_nao_e_auditado_de_novo(self):
         eng = self.motor(REPROVA + ACHADO, modo="igual", limits={"max_attempts_per_task": 9})
         self.rodar(eng)
         self.assertEqual(self.n_auditorias(), 1)
-        self.assertEqual(self.tarefa()["state"], "blocked")
+        self.assertEqual(self.tarefa()["state"], "blocked")           # código igual ao reprovado nunca é aprovado pela régua
+        self.assertIsNone(self.e.db.one("SELECT * FROM approvals"))     # e não vira pedido ao Lucas: fica deixada de lado
 
     def test_auditoria_nao_grava_no_projeto(self):
         for vcs in (True, False):

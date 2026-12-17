@@ -22,35 +22,21 @@ class Diagnose(unittest.TestCase):
         for _ in range(3):
             self.db.insert("audits", task_id=self.a, auditor="x", verdict="reprovado", notes="n", ts=0)
 
-    def pending(self):
-        return self.db.rows("SELECT * FROM approvals WHERE kind='bloqueio' AND state='pending'")
-
-    def test_one_plain_pending_across_many_cycles(self):
+    # Ordem do Lucas (17/12): tarefa parada nunca vira pedido a ele; fica deixada de lado, anotada uma vez, e o motor segue.
+    def test_blocked_task_never_asks_lucas_and_is_noted_once(self):
         for _ in range(30):
             self.e._diagnose({"id": 1})
-        p = self.pending()
-        self.assertEqual(len(p), 1)
-        self.assertIn("auditor reprovou o trabalho 3 vez", p[0]["descr"]); self.assertIn("B", p[0]["descr"])
-        self.assertIn("A: o auditor", self.db.get_ctl("diagnostico"))
-
-    def test_never_unblocks_without_human_and_rejection_stays_blocked(self):
-        self.e._diagnose({"id": 1})
-        self.db.exec("UPDATE approvals SET state='rejected:lucas'")
-        for _ in range(5):
-            self.e._diagnose({"id": 1})
+        self.assertEqual(self.db.rows("SELECT * FROM approvals"), [])
+        self.assertIn("A: o auditor reprovou o trabalho 3 vez", self.db.get_ctl("diagnostico"))
+        self.assertIn("auditor reprovou", self.db.get_ctl(f"delado:{self.a}"))
+        self.assertEqual(len(self.db.rows("SELECT * FROM events WHERE kind='deixada_de_lado'")), 1)
         self.assertEqual(self.db.one("SELECT state FROM tasks WHERE id=?", (self.a,))["state"], "blocked")
-        self.assertEqual(self.pending(), [])
 
-    def test_human_approval_opens_exactly_one_new_cycle(self):
-        self.db.insert("attempts", task_id=self.a, executor="x", strategy=0, started=0)
-        self.e._diagnose({"id": 1})
-        issues.approve(self.db, self.pending()[0]["id"], by="lucas-painel")
-        self.e._diagnose({"id": 1})
-        self.assertEqual(self.db.one("SELECT state FROM tasks WHERE id=?", (self.a,))["state"], "ready")
-        self.assertEqual(self.e._attempts_in_cycle(self.a), 0)
-        self.db.update("tasks", self.a, state="blocked")
-        self.e._diagnose({"id": 1})
-        self.assertEqual(len(self.pending()), 1)          # novo bloqueio pede de novo: aprovação não é permanente
+    def test_attempt_limit_counts_the_whole_task_not_a_cycle(self):
+        for _ in range(3):
+            self.db.insert("attempts", task_id=self.a, executor="x", strategy=0, started=0)
+        self.db.set_ctl(f"ciclo:{self.a}", "999")           # ciclo liberado não zera mais a conta
+        self.assertEqual(self.e._attempts_in_cycle(self.a), 3)
 
 
 class PostgresColumns(unittest.TestCase):

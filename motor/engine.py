@@ -356,8 +356,24 @@ class Engine:
 
     # ---------- diagnóstico de travamento ----------
     def _attempts_in_cycle(self, task_id):
-        base = int(self.db.get_ctl(f"ciclo:{task_id}") or 0)      # avança somente por aprovação humana
-        return self.db.one("SELECT COUNT(*) n FROM attempts WHERE task_id=? AND id>?", (task_id, base))["n"]
+        """Tentativas da tarefa, TODAS (ordem do Lucas, 17/12): o limite vale para o total. Antes a conta zerava a cada
+        ciclo liberado e uma tarefa chegou a 23 tentativas."""
+        return self.db.one("SELECT COUNT(*) n FROM attempts WHERE task_id=?", (task_id,))["n"]
+
+    def _deixar_de_lado(self, task, motivo):
+        """A tarefa sai do caminho sem pedir nada a ninguém: fica 'blocked', anotada, e o motor segue para a próxima."""
+        if self.db.get_ctl(f"delado:{task['id']}") != motivo:
+            self.db.set_ctl(f"delado:{task['id']}", motivo)
+            self.db.event("deixada_de_lado", task["id"], motivo=motivo)
+            self._anotar(task["key"], motivo, "tarefa deixada de lado")
+
+    def _toca_sensivel(self, tid):
+        """True se algum arquivo da tarefa está na lista de sensíveis da publicação (sem lista legível: os imutáveis do sandbox)."""
+        pol = publica.politica((self.cfg.get("publicacao") or {}).get("politica") or "")
+        arquivos = json.loads(self.db.get_ctl(f"files:{tid}") or "[]")
+        if not pol:
+            return any(sandbox._match(a, sandbox.IMMUTABLE_GLOBS) for a in arquivos)
+        return any(sandbox._match(a, pol["sensiveis"]) or a in pol["funcoes"] or publica.palavra_sensivel(a, pol) for a in arquivos)
 
     def _rejections(self, task_id):
         return self.db.one("SELECT COUNT(*) n FROM audits WHERE task_id=? AND verdict='reprovado'", (task_id,))["n"]
@@ -408,14 +424,8 @@ class Engine:
                 self.db.update("tasks", t["id"], state="ready")
                 self.db.event("human_unblocked", t["id"], pedido=int(aid))
                 continue
-            if not a:
-                dep = f" Também esperam por ela: {', '.join(stuck)}." if stuck else ""
-                new = issues.request_human(self.db, "bloqueio",
-                                           f"A tarefa {t['key']} parou: {self._cause(t)}.{dep} Aprovar libera um novo ciclo de tentativas "
-                                           f"(pedido {issues.NUMERO_PEDIDO}, missão {t['mission_id']}, "
-                                           f"tarefa {t['id']})",
-                                           "novas tentativas gastam mais cota: só Lucas libera", t["id"])
-                self.db.set_ctl(key, str(new))
+            if not a:           # ordem do Lucas (17/12): tarefa parada não vira pedido; fica deixada de lado e anotada
+                self._deixar_de_lado(t, self._cause(t))
 
     # ---------- execução ----------
     def _instructions(self):
@@ -456,6 +466,10 @@ class Engine:
 
     def run_task(self, task):
         spec = json.loads(task["spec"])
+        if self._attempts_in_cycle(task["id"]) >= self.budget.limits["max_attempts_per_task"]:
+            self.db.cas("UPDATE tasks SET state='blocked' WHERE id=? AND state='ready'", (task["id"],))
+            self._deixar_de_lado(task, f"o limite de {self.budget.limits['max_attempts_per_task']} tentativas da tarefa acabou")
+            return "bloqueada"
         if not watchdog.acquire(self.db, task["id"], self.owner, self.cfg.get("lease_ttl", watchdog.LEASE_TTL)):
             return "duplicado-evitado"
         feito = self._ja_escrito(task)
@@ -832,7 +846,7 @@ class Engine:
         if lista and self.db.get_ctl(f"auditado:{task['id']}") == self._digest(self._task_hashes(task["id"])):
             # o código é o mesmo que o auditor já reprovou: ouvir o mesmo parecer de novo só gastaria crédito
             self.db.event("audit_skipped_same_code", task["id"])
-            return self._reprovar(task, lista, "\n".join(lista))
+            return self._reprovar(task, lista, "\n".join(lista), repetida=True)
         aud = self.pick_auditor(task)
         if aud is None:
             issues.open_issue(self.db, "PENDENCIA", f"Auditoria independente indisponível para {task['key']}; aprovação mantida pendente",
@@ -868,9 +882,12 @@ class Engine:
 
     def _anotar(self, chave, item, motivo=""):
         """Achado que não vira tarefa: uma linha em motor/ANOTACOES.md (data, tarefa, texto). Anotação com defeito não para o motor."""
-        caminho = self.cfg.get("anotacoes") or os.path.join(self.workdir, "motor", "ANOTACOES.md")
+        pasta = getattr(self, "workdir", None)
+        caminho = self.cfg.get("anotacoes") or (os.path.join(pasta, "motor", "ANOTACOES.md") if pasta else "")
         texto = " ".join(security.redact(item or "").split())[:1500] or "(achado vazio)"
         try:
+            if not caminho:
+                raise OSError("sem pasta de trabalho")
             os.makedirs(os.path.dirname(caminho), exist_ok=True)
             novo = not os.path.exists(caminho)
             with open(caminho, "a", encoding="utf-8") as fh:
@@ -1011,13 +1028,30 @@ class Engine:
         self._delay_audit(task["id"])
         return "auditoria-inconclusiva"
 
-    def _reprovar(self, task, lista, notes):
-        """Devolve a tarefa com a lista do auditor. Depois de MAX_VOLTAS voltas, a reprovação seguinte trava a tarefa e vira
-        pedido ao Lucas (em _diagnose) com o resumo do que falta: nenhum crédito a mais é gasto nela."""
+    def _reprovar(self, task, lista, notes, repetida=False):
+        """Devolve a tarefa com a lista do auditor. Depois de MAX_VOLTAS voltas, a reprovação seguinte encerra o assunto sem pedir
+        nada ao Lucas: aprovada pela régua (testes passam, nada sensível, código mudou) ou deixada de lado."""
         cp = json.loads(task["checkpoint"]); cp.update(output=notes[:1500], problems=["auditoria reprovada"])
         voltas = int(self.db.get_ctl(f"rodadas:{task['id']}") or 0) + 1
         trava = voltas > self.cfg.get("max_voltas_auditoria", regua.MAX_VOLTAS)
-        blocked = trava or self._attempts_in_cycle(task["id"]) >= self.budget.limits["max_attempts_per_task"]
+        esgotou = self._attempts_in_cycle(task["id"]) >= self.budget.limits["max_attempts_per_task"]
+        # repetida: o executor nem mudou o código reprovado; esgotou: quem chegou ao limite de tentativas fica de lado, não é aprovado
+        if trava and not repetida and not esgotou and not self._toca_sensivel(task["id"]):
+            # Ordem do Lucas (17/12): a suíte e o aceite passam (só assim se chega à auditoria) e o auditor reprovou 3 vezes:
+            # a tarefa é aprovada pela régua e a reprovação fica anotada. Nada sensível é aprovado assim.
+            if not self.db.cas("UPDATE tasks SET state='awaiting_push' WHERE id=? AND lease_owner=? AND state='awaiting_audit'",
+                               (task["id"], self._stage_owner())):
+                self._held_stages().discard(task["id"])
+                self.db.event("stage_duplicate_avoided", task["id"], motivo="lease de etapa perdida")
+                return "duplicado-evitado"
+            # só depois de garantir a tarefa (lease): outro motor nunca deixa uma aprovação fantasma
+            self._anotar(task["key"], regua.resumo(lista, voltas), "aprovada pela régua depois de 3 reprovações")
+            self.db.insert("audits", task_id=task["id"], auditor="regua", verdict="aprovado", ts=time.time(),
+                           notes=f"aprovada pela régua: testes e aceite passam e o auditor reprovou {voltas} vezes; reprovação anotada")
+            self.db.set_ctl(f"correcoes:{task['id']}", "[]"); self.db.set_ctl(f"rodadas:{task['id']}", "0")
+            self.db.set_ctl(f"trava:{task['id']}", "")
+            return self._finalize(self.db.one("SELECT * FROM tasks WHERE id=?", (task["id"],)))
+        blocked = trava or esgotou
         # transição só sob a lease de etapa deste motor (compare-and-set): nunca sobrescreve outro motor
         if not self.db.cas("UPDATE tasks SET state=?, checkpoint=? WHERE id=? AND lease_owner=? AND state='awaiting_audit'",
                            ("blocked" if blocked else "ready", json.dumps(cp), task["id"], self._stage_owner())):
@@ -1027,31 +1061,32 @@ class Engine:
         self.db.set_ctl(f"rodadas:{task['id']}", str(voltas))
         if trava:
             self.db.set_ctl(f"trava:{task['id']}", regua.resumo(lista, voltas))
+            self._deixar_de_lado(task, "o executor devolveu o mesmo código que o auditor já tinha reprovado" if repetida else
+                                 "o auditor reprovou 3 vezes e o limite de tentativas da tarefa acabou" if esgotou else
+                                 "o auditor reprovou 3 vezes e a tarefa mexe em arquivo sensível")
+        elif blocked:
+            self._deixar_de_lado(task, "o auditor reprovou e o limite de tentativas da tarefa acabou")
         self._invalidate_dependents(task, "auditoria reprovou a dependência")
         return "bloqueada" if blocked else "auditoria-reprovada"     # passo 13: corrigir reprovações
 
     def _escalate_no_files(self, task, n):
-        """Sem arquivo alterado, repetir a auditoria não muda nada: a tarefa para e vira pedido humano. Nada é aprovado;
-        o pedido aprovado por Lucas só devolve a tarefa a 'ready' (refaz, retesta e audita de novo)."""
+        """Sem arquivo alterado, repetir a auditoria não muda nada: a tarefa fica deixada de lado (sem pedido a ninguém).
+        Nada é aprovado."""
         ev = self.db.one("SELECT content FROM evidence WHERE task_id=? AND kind='resposta-executor' ORDER BY id DESC LIMIT 1",
                          (task["id"],))
         audit = self.db.one("SELECT notes FROM audits WHERE task_id=? ORDER BY id DESC LIMIT 1", (task["id"],))
         resposta, motivo = (" ".join(((r or {}).get(k) or "(sem registro)").split())[-500:]
                             for r, k in ((ev, "content"), (audit, "notes")))
-        aid = issues.request_human(self.db, "auditoria",
-                                   f"A tarefa {task['key']} (missão {task['mission_id']}, tarefa {task['id']}) não alterou nenhum "
-                                   f"arquivo e a auditoria ficou inconclusiva {n} vezes. Aprovar libera uma nova execução; "
-                                   f"não aprova o trabalho. Resposta do executor: «{resposta}». "
-                                   f"Motivo da auditoria inconclusiva: «{motivo}»",
-                                   "repetir a auditoria sozinho não resolve e gasta cota", task["id"])
-        self.db.set_ctl(f"human:{task['id']}", str(aid))
-        if not self.db.cas("UPDATE tasks SET state='blocked_human' WHERE id=? AND lease_owner=? AND state='awaiting_audit'",
+        if not self.db.cas("UPDATE tasks SET state='blocked' WHERE id=? AND lease_owner=? AND state='awaiting_audit'",
                            (task["id"], self._stage_owner())):
             self._held_stages().discard(task["id"])
             self.db.event("stage_duplicate_avoided", task["id"], motivo="lease de etapa perdida")
             return "duplicado-evitado"
+        # ordem do Lucas (17/12): não vira pedido; fica deixada de lado, anotada, e o motor segue
+        self._deixar_de_lado(task, f"não alterou nenhum arquivo e a auditoria ficou inconclusiva {n} vezes. Executor: «{resposta[-200:]}». "
+                                   f"Auditoria: «{motivo[-200:]}»")
         self.db.set_ctl(f"semarq:{task['id']}", "0")
-        return "bloqueada-humano"
+        return "bloqueada"
 
     def _delay_audit(self, tid):
         """Auditor que falha seguidamente não é chamado a cada ciclo (gastaria cota em laço): 1, 2, 4... até 60 min."""
