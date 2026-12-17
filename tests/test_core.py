@@ -84,6 +84,19 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(security.manifest_violations(d, m), [])
         open(f, "w").write("a=2"); self.assertEqual(security.manifest_violations(d, m), ["motor/x.py"])
 
+    def test_clean_env_sempre_pede_utf8_aos_programas(self):
+        # o motor ligado pelo Windows não tem PYTHONIOENCODING: sem isto "função" chega quebrado e a resposta do auditor é descartada
+        import subprocess, sys
+        antes = os.environ.pop("PYTHONIOENCODING", None)
+        try:
+            env = security.clean_env()
+            self.assertEqual(env.get("PYTHONIOENCODING"), "utf-8")
+            r = subprocess.run([sys.executable, "-c", "print('fun\\u00e7\\u00e3o crit\\u00e9rio')"], env=env, capture_output=True)
+            self.assertEqual(r.stdout.decode("utf-8").strip(), "fun\u00e7\u00e3o crit\u00e9rio")
+        finally:
+            if antes is not None:
+                os.environ["PYTHONIOENCODING"] = antes
+
     def test_clean_env_drops_secrets(self):
         os.environ["MY_API_TOKEN"] = "s3cr3t-value"
         self.assertNotIn("MY_API_TOKEN", security.clean_env())

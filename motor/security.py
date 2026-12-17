@@ -290,6 +290,9 @@ SAFE_ENV_KEYS = ("PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "TEM
 def clean_env(extra=None):
     """Executores recebem ambiente mínimo; segredos só entram se explicitamente passados."""
     env = {k: v for k, v in os.environ.items() if k.upper() in SAFE_ENV_KEYS}
+    # Ligado pelo Windows (tarefa agendada) o motor não tem console: sem isto o Python filho escreve em cp1252, os acentos
+    # chegam quebrados e a resposta de um auditor em português é descartada como "fora do português".
+    env["PYTHONIOENCODING"] = "utf-8"
     env.update(extra or {})
     return env
 
