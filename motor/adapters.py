@@ -368,6 +368,21 @@ def without_user_connectors(argv):
     return list(argv)
 
 
+def ignores_codex_config(agent):
+    """True se a configuração pessoal do Codex não vale para este agente: não é Codex, ou roda com --ignore-user-config
+    (em execução e em auditoria). Codex chamado por outro programa ou sem a opção: False (o arquivo inteiro é vigiado)."""
+    caps = getattr(agent, "capabilities", None) or {}
+    vendor = str(getattr(agent, "vendor", "") or caps.get("vendor") or "").lower()
+    for argv in (getattr(agent, "argv", None), getattr(agent, "audit_argv", None)):
+        if not argv:
+            continue
+        program = os.path.splitext(os.path.basename(argv[0]))[0].lower()
+        codex = program == "codex" or "codex" in str(agent.name).lower() or vendor == "openai"
+        if codex and "--ignore-user-config" not in without_user_connectors(argv):
+            return False
+    return True
+
+
 def detect_installed():
     """Detecta CLIs oficiais já instalados (Claude Code, Codex) e devolve entradas de configuração.
     Usa os instaladores oficiais existentes e o login existente: não baixa nada e não lê credenciais."""

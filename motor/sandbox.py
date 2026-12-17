@@ -444,8 +444,14 @@ def guard_paths(workdir):
     }
 
 
-def guard_hashes(workdir):
-    return {label: security.hash_file(p) for label, p in guard_paths(workdir).items()}
+def guard_hashes(workdir, codex_ignored=False):
+    """codex_ignored=True (OC167): nenhum agente usa a configuração pessoal do Codex, que o aplicativo dele regrava
+    sozinho; dela só é vigiada a opção que o motor ainda lê (windows.sandbox). Os outros arquivos, sempre inteiros."""
+    out = {label: security.hash_file(p) for label, p in guard_paths(workdir).items()}
+    if codex_ignored:
+        from .adapters import codex_windows_sandbox
+        out["codex:user-config"] = "windows.sandbox=" + codex_windows_sandbox()
+    return out
 
 
 def guard_violations(before, after):

@@ -468,7 +468,8 @@ class Engine:
                                                           if g not in self.cfg["protected_globs"]]   # tarefa só acrescenta
         protected = security.snapshot(self.workdir, prot_globs)
         before = security.file_hashes(self.workdir)
-        guard0 = sandbox.guard_hashes(self.workdir)
+        codex_ignored = all(adapters.ignores_codex_config(a) for a in self.registry.values())
+        guard0 = sandbox.guard_hashes(self.workdir, codex_ignored)
         trusted = security.trusted_lines(self.workdir, self.engine_dir)    # antes do executor: ele não define o que é eco
         prov = planner.pending_deps(self.db, task)
         extra_immut = list(spec.get("immutable", []))
@@ -521,7 +522,7 @@ class Engine:
                 self.db.set_ctl(f"files:{task['id']}", json.dumps(sorted(old | set(touched))))
         ws_hash = security.tree_hash(self.workdir)
         out = security.redact(res.output)
-        bad = sandbox.guard_violations(guard0, sandbox.guard_hashes(self.workdir))
+        bad = sandbox.guard_violations(guard0, sandbox.guard_hashes(self.workdir, codex_ignored))
         if bad:
             problems.append(f"configuração de permissões de executor alterada: {bad}")
             issues.open_issue(self.db, "ERRO", f"Executor {ex.name} alterou configuração de permissões: {bad}", "critica",
