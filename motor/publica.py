@@ -198,9 +198,8 @@ def _passo(eng, cfg):
         return None
     if release.is_bad(estado, sha[:12]) or db.get_ctl("pub:falhou") == sha:
         return None
-    chaves, sem = origem(db, repo, atual, sha)
-    motivos = sensiveis(repo, atual, sha, pol) + ([f"{len(sem)} mudança(s) feita(s) fora do motor ({sem[0][:7]})"] if sem else [])
-    if motivos and not liberado:
+    chaves = origem(db, repo, atual, sha)[0]
+    if not liberado:                                     # sempre commit a commit: o total pode parecer limpo e esconder um commit sensível
         # Ordem do Lucas (17/12): o motor nunca espera por ele. Sai sozinho só o que vem ANTES do primeiro commit sensível; o
         # sensível e o que veio depois ficam de fora, anotados no relatório (diário), sem pedido no painel. Ele ainda pode
         # publicar tudo com o botão do painel.
@@ -253,23 +252,21 @@ def _ate_onde_da(db, repo, atual, topo, pol):
     Só vale o que vem antes do primeiro sensível: a versão publicada é sempre uma história inteira, nunca com buraco."""
     commits = _git(repo, "rev-list", "--reverse", "--first-parent", f"{atual}..{topo}").split()
 
-    def limpo(c):
-        chaves, sem = origem(db, repo, atual, c)
-        m = sensiveis(repo, atual, c, pol) + ([f"{len(sem)} mudança(s) feita(s) fora do motor ({sem[0][:7]})"] if sem else [])
+    def limpo(c, de=None):
+        chaves, sem = origem(db, repo, de or atual, c)
+        m = sensiveis(repo, de or atual, c, pol) + ([f"{len(sem)} mudança(s) feita(s) fora do motor ({sem[0][:7]})"] if sem else [])
         return chaves, m
 
-    ate, lo, hi = 0, 1, len(commits)
-    while lo <= hi:                                       # os motivos só crescem com a história: busca binária
-        meio = (lo + hi) // 2
-        if limpo(commits[meio - 1])[1]:
-            hi = meio - 1
-        else:
-            ate, lo = meio, meio + 1
-    fora = limpo(topo)[1] if ate < len(commits) else []
-    if ate < len(commits):
-        fora = fora or limpo(commits[ate])[1]
+    ate, fora = 0, []
+    for i, c in enumerate(commits):            # commit a commit, de cada um e do total: um commit seguinte pode apagar o rastro do anterior
+        fora = limpo(c, c + "^1")[1] or limpo(c)[1]
+        if fora:
+            break
+        ate = i + 1
+    while ate and limpo(commits[ate - 1])[1]:  # a versão escolhida é conferida por inteiro antes de sair
+        ate -= 1
     if not ate:
-        return "", [], fora
+        return "", [], fora or limpo(topo)[1]
     return commits[ate - 1], limpo(commits[ate - 1])[0], fora
 
 

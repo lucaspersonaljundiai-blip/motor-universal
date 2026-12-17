@@ -110,6 +110,13 @@ class Publicacao(unittest.TestCase):
         self.assertFalse(self.e.db.rows("SELECT id FROM approvals WHERE kind='publicacao'"))
         self.assertIn("motor/guard.py", self.diario())
 
+    def test_sensivel_apagado_por_commit_seguinte_continua_de_fora(self):
+        self.feitas(("A", ("a.txt=1",)), ("B", ("motor/a.py=V = 'nexus'\n",)), ("C", ("motor/a.py=V = 1\n",)))
+        a = self.e.g("rev-list", "--reverse", f"{self.base}..motor/work").split()[0]
+        self.rodar(self.motor(), 6)
+        self.assertEqual(self.atual(), a[:12])             # o diff total A..C parece limpo, mas o commit B mexeu em coisa protegida
+        self.assertIn("nexus", self.diario())
+
     def test_o_sim_do_lucas_pelo_painel_ainda_publica_o_sensivel(self):
         self.feitas(("A", ("a.txt=1",)), ("B", ("motor/guard.py=G = 2",)))
         release.create(self.e.ws, self.st)                       # o Lucas publicou tudo pelo botão do painel
