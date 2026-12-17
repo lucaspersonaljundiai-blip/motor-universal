@@ -12,7 +12,10 @@ from . import issues, planner
 GRAVIDADE = {"critica": 0, "alta": 1, "media": 2, "baixa": 3}
 REGRAS = (" Os testes em acceptance/ e tests/ sao protegidos e NAO podem ser alterados; testes novos ficam para a "
           "revisao humana. Nao enfraqueca nenhuma protecao. Preserve a quebra de linha dos arquivos. "
-          "Ao terminar responda apenas: FEITO")
+          "Ao terminar responda apenas: FEITO. Se, depois de conferir o codigo, voce concluir que NAO ha nada a mudar "
+          "(ja resolvido ou sem defeito no codigo), nao altere nada e responda com a primeira linha "
+          "'SEM MUDANCA NECESSARIA', depois o motivo em portugues e os trechos que provam, no formato "
+          "motor/arquivo.py:10-40. Um auditor independente vai conferir esses trechos.")
 ENGATADAS = 1     # missões carregadas além da atual: a próxima marcha já engatada
 MAPA_DEPOIS = ["Motor chama a lista de espera sozinho a cada ciclo (hoje quem chama e o painel).",
                "Testes de regressao para cada conserto da lista (escritos fora do executor).",
@@ -65,7 +68,7 @@ def arquivos_citados(texto):
     return vistos
 
 
-FORMATO = 3  # muda quando o jeito de montar a missao muda: a lista e refeita na hora
+FORMATO = 4  # muda quando o jeito de montar a missao muda: a lista e refeita na hora
 
 
 def criterio_do_motor(criterio):
