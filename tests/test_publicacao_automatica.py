@@ -68,6 +68,15 @@ class Publicacao(unittest.TestCase):
         self.assertIn("T1", self.diario()); self.assertIn("out.txt", self.diario())
         self.assertFalse(self.e.db.rows("SELECT id FROM approvals"))
 
+    def test_teto_do_dia_batido_tambem_segura_a_publicacao(self):
+        self.e.mission([self.e.task()])
+        eng = self.motor(); eng.step()                                    # tarefa pronta: o próximo passo publicaria
+        eng.budget.record(None, "x", 50, 0)
+        eng.budget.limits.update(max_cost=1000, max_cost_day=10)
+        self.assertNotIn("publicada", self.rodar(eng, 3)); self.assertEqual(self.atual(), self.base)
+        self.e.db.exec("UPDATE usage SET ts=ts-86400")                    # meia-noite: volta sozinho
+        self.assertIn("publicada", self.rodar(eng, 3)); self.assertEqual(self.atual(), self.cabeca())
+
     def test_teste_falhando_nao_publica(self):
         self.politica(testes=[f'"{PY}" -c "raise SystemExit(1)"'])
         self.e.mission([self.e.task()])

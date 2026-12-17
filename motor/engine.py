@@ -228,7 +228,7 @@ class Engine:
             return "emergência"
         watchdog.recover(self.db)
         self._unblock_human()
-        if publica.passo(self):
+        if not (self.budget.check() or "").startswith(DIA) and publica.passo(self):
             return "publicada"           # entre tarefas: o guarda troca a versão na próxima conferência dele
         if not self.db.one("SELECT id FROM missions WHERE state='active' AND EXISTS(SELECT 1 FROM tasks WHERE "
                            "tasks.mission_id=missions.id AND tasks.state<>'done') LIMIT 1"):

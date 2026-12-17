@@ -68,7 +68,7 @@ class Motor(unittest.TestCase):
         self.estado = os.path.join(self.e.tmp, "estado"); os.makedirs(self.estado)
 
     def motor(self, **lim):
-        return self.e.engine([self.e.agent("ex", "writer.py", "ok"), self.e.agent("aud", "auditor.py", "VEREDITO: APROVADO")],
+        return self.e.engine([self.e.agent("ex", "writer.py", "ok"), self.e.agent("aud", "auditor.py", "VEREDITO: APROVADO", code=False)],
                              diario=self.estado, limits=lim)
 
     def diario(self):
