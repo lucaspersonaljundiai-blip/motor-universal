@@ -107,12 +107,16 @@ def parada(eng, r):
     m = motivo(eng, r)
     if not m:
         if r not in ("aguardando", "troca-pendente"):
-            andando(eng)
+            andando(eng, True)
         return
     chave, por, voltar = m
     ant = _ler(eng.db, "parado")
+    ant.pop("tentando", None)       # a nova tentativa terminou parada de novo: não houve volta (ocorrência 296)
     if ant.get("chave") != chave:
-        ant = {"chave": chave, "desde": time.time(), "anotado": False}
+        if chave in DE_FORA and ant.get("chave") in DE_FORA and ant.get("por") == por:
+            ant["chave"] = chave    # mesma espera pelo auditor, vista por outro caminho do passo: segue a mesma parada
+        else:
+            ant = {"chave": chave, "desde": time.time(), "anotado": False}
     agora = {**ant, "por": por, "voltar": voltar}
     na_hora = chave in ("pausado", "emergência", "custo", DIA, TIME_REASON)
     if not ant["anotado"] and (na_hora or time.time() - ant["desde"] >= ESPERA):
@@ -121,9 +125,15 @@ def parada(eng, r):
     _gravar(eng.db, "parado", agora)
 
 
-def andando(eng):
+def andando(eng, certo=False):
+    """Saiu da parada. Parado à espera do auditor, o início de uma nova tentativa ainda não é volta (ocorrência 296):
+    só vale quando o passo termina sem a mesma parada (certo=True, vindo de parada)."""
     ant = _ler(eng.db, "parado")
     if ant:
+        if not certo and ant.get("chave") in DE_FORA:
+            if not ant.get("tentando"):
+                _gravar(eng.db, "parado", {**ant, "tentando": True})
+            return
         _gravar(eng.db, "parado", None)
         if ant.get("anotado"):
             diario(eng, "Voltou a trabalhar.", "feito")
