@@ -107,6 +107,14 @@ class Publicacao(unittest.TestCase):
         self.assertNotIn("publicada", self.rodar(self.motor(), 4))
         self.assertIn("fora do motor", self.e.db.one("SELECT descr FROM approvals WHERE kind='publicacao'")["descr"])
 
+    def test_historia_diferente_da_versao_em_uso_avisa_e_nao_publica(self):
+        self.e.mission([self.e.task()])
+        eng = self.motor(); eng.cfg.pop("publicacao"); self.rodar(eng, 2)
+        release.create(self.e.ws, self.st); self.e.g("commit", "-q", "--amend", "-m", "outra historia")
+        self.assertNotIn("publicada", self.rodar(self.motor(), 3))
+        n = self.e.db.one("SELECT COUNT(*) n FROM issues WHERE owner='lucas' AND fingerprint LIKE 'publicacao-historia-%'")["n"]
+        self.assertEqual(n, 1)
+
     def test_sem_politica_legivel_nao_publica(self):
         self.e.mission([self.e.task()]); os.remove(self.arq)
         self.assertNotIn("publicada", self.rodar(self.motor())); self.assertEqual(self.atual(), self.base)
@@ -166,6 +174,10 @@ class Publicacao(unittest.TestCase):
         self.assertEqual((i["owner"], i["state"]), ("lucas", "open")); self.assertIn("quebrou aqui", i["descr"])
         self.assertIn("voltou", self.diario())
         self.assertNotIn("publicada", self.rodar(eng, 3))                 # a versão ruim não é publicada outra vez
+        g.proc.kill(); g.proc.wait(timeout=10); g.run_once()              # queda logo depois da volta: a antiga não vira ruim
+        self.assertTrue(g.running()); self.assertEqual(g.release_id, self.base)
+        self.assertFalse(release.is_bad(self.st, self.base))
+        self.assertIn("quebrou aqui", self.e.db.one("SELECT descr FROM issues WHERE id=?", (i["id"],))["descr"])
 
     def test_conferencia_ok_fica_registrada(self):
         self.e.mission([self.e.task()])

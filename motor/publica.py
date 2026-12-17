@@ -195,7 +195,11 @@ def _passo(eng, cfg):
         if estado_ap.startswith("approved:") and "automatico" not in estado_ap:
             sha, liberado = pedido["sha"], True          # exatamente o que o Lucas viu, não o que entrou depois
     if sha == atual or _git(repo, "rev-list", "-n1", f"{sha}..{atual}").strip():      # já em uso, ou a versão em uso tem coisa a mais
-        db.set_ctl("pub:pedido", "{}") if liberado else None
+        if liberado:
+            db.set_ctl("pub:pedido", "{}")
+        if _git(repo, "rev-list", "-n1", f"{atual}..{sha}").strip():      # histórias diferentes: ninguém sabe o que se perderia
+            issues.open_issue(db, "PENDENCIA", f"Publicação automática parada: a versão em uso ({curto[:7]}) não faz parte da história de "
+                              f"{eng.cfg['branch']} ({sha[:7]})", "alta", owner="lucas", fingerprint=f"publicacao-historia-{sha[:12]}")
         return None
     if release.is_bad(estado, sha[:12]) or db.get_ctl("pub:falhou") == sha:
         return None

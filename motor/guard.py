@@ -288,18 +288,22 @@ class Guard:
         self.log("rollback_indisponivel", release="-"); return None
 
     def conferir_publicacao(self):
-        """Publicação automática: confere a versão nova ANTES de ligar o motor nela; se falhar, volta para a anterior sozinho."""
+        """Publicação automática: confere a versão nova ANTES de ligar o motor nela; se falhar, volta para a anterior sozinho.
+        Devolve o motivo da volta ('' = nada a desfazer)."""
+        self.publicacao = None
         short, path = release.current(self.state)
         dados = publica.pendente(self.state, short) if short else None
         if not dados or self._problems(short):
-            return                                           # release adulterada já é tratada em resolve_release
+            return ""                                        # release adulterada já é tratada em resolve_release
         motivo = publica.conferir(self.state, path, dados, self.db_path, self.workdir)
-        self.publicacao = dados
+        self.publicacao = None if motivo else dados
         self.log("publicacao_conferida", release=short, ok=not motivo)
         if motivo:
             rb = release.rollback(self.state)
+            self.update_at = None
             self.log("rollback" if rb[0] else "rollback_indisponivel", de=short, para=rb[0] or "-")
         self._registrar_publicacao(dados, motivo)
+        return motivo
 
     def _registrar_publicacao(self, dados, motivo):
         db = None
@@ -363,8 +367,8 @@ class Guard:
                 self.stop_daemon("atualizacao")
                 if (h := self.human_halt()):
                     return h
-                self.conferir_publicacao()
-                self.start_daemon("atualizacao"); return "atualizado" if self.proc else "release_invalida"
+                # depois de uma volta, a anterior não é "atualização": uma queda dela não pode marcá-la como ruim
+                self.start_daemon("volta_automatica" if self.conferir_publicacao() else "atualizacao"); return "atualizado" if self.proc else "release_invalida"
             self.swap_wait = None
             self._limpar_pedido_troca()                       # sem troca a fazer: nenhum pedido antigo fica pendurado
             if status == "arvore" and self.release_id and self._problems(self.release_id):
