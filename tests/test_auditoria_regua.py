@@ -43,8 +43,9 @@ class Regua(unittest.TestCase):
         self.motor("VEREDITO: REPROVADO\nACHADOS FORA DO ESCOPO:\n" + FORA).step()
         self.assertEqual(self.tarefa()["state"], "done")
         self.assertEqual(self.e.db.one("SELECT verdict FROM audits")["verdict"], "aprovado")
-        i = self.e.db.one("SELECT * FROM issues WHERE descr LIKE '%renomear a função%'")
-        self.assertEqual((i["severity"], i["mandatory"], i["state"], i["task_id"]), ("baixa", 0, "open", None))
+        # ordem do Lucas (17/12): achado que não é defeito (renomear) não vira ocorrência; fica nas anotações
+        self.assertIsNone(self.e.db.one("SELECT * FROM issues WHERE descr LIKE '%renomear a função%'"))
+        self.assertIn("renomear a função", open(os.path.join(self.e.ws, "motor", "ANOTACOES.md"), encoding="utf-8").read())
 
     def test_achado_sem_referencia_e_fora_do_escopo_mesmo_na_secao_do_escopo(self):
         for achado in ("- o nome da função podia ser melhor",
@@ -54,7 +55,8 @@ class Regua(unittest.TestCase):
                 e = Env(); self.addCleanup(e.cleanup); e.mission([e.task()])
                 e.engine([e.agent("ex", "writer.py", "ok", audit=False), e.agent("aud", "auditor.py", REPROVA + achado, code=False)]).step()
                 self.assertEqual(e.db.one("SELECT state FROM tasks")["state"], "done")
-                self.assertEqual(e.db.one("SELECT COUNT(*) n FROM issues WHERE descr LIKE 'Achado fora do escopo%'")["n"], 1)
+                self.assertEqual(e.db.one("SELECT COUNT(*) n FROM issues WHERE descr LIKE 'Achado fora do escopo%'")["n"], 0)
+                self.assertIn("nome", open(os.path.join(e.ws, "motor", "ANOTACOES.md"), encoding="utf-8").read())     # só anotado
 
     def test_lista_do_auditor_chega_inteira_ao_executor(self):
         longo = ACHADO.replace("a data", "a data " + "com todos os detalhes " * 120)

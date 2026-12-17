@@ -7,7 +7,7 @@ Uso: py -m motor.backlog [--carregar]  (com --carregar, põe a próxima missão 
 """
 import hashlib, json, os, re, sys, time
 
-from . import issues, planner
+from . import issues, planner, regua
 
 GRAVIDADE = {"critica": 0, "alta": 1, "media": 2, "baixa": 3}
 REGRAS = (" Os testes em acceptance/ e tests/ sao protegidos e NAO podem ser alterados; testes novos ficam para a "
@@ -41,6 +41,15 @@ def _achado_so_de_teste(r):
             and issues.so_pede_teste(r["descr"].split("(auditoria): ", 1)[-1]))
 
 
+def _achado_sem_defeito(db, r):
+    """Achado de auditoria que não é defeito de verdade, ou que já vem de uma corrente longa de achados."""
+    if not (r["fingerprint"] or "").startswith("aud-fora-"):
+        return False
+    pai = regua._NASCEU.search(r["descr"] or "")
+    return (not regua.defeito_de_verdade(r["descr"].split("(auditoria): ", 1)[-1])
+            or regua.geracao(db, pai[1] if pai else "") >= regua.MAX_GERACOES)
+
+
 def _entregar_a_revisao(db):
     for r in db.rows("SELECT * FROM issues WHERE state='open' AND owner='motor' AND task_id IS NULL"):
         if _achado_so_de_teste(r):
@@ -55,6 +64,7 @@ def candidatas(db):
     cob = _cobertas(db)
     livres = [r for r in rows if r["id"] not in cob and r["state"] == "open"
               and not _achado_so_de_teste(r)     # OC225: missão impossível; fica para a revisão humana
+              and not _achado_sem_defeito(db, r)  # ordem do Lucas: só defeito de verdade, e a corrente tem limite
               and not (r["fingerprint"] or "").startswith(("quota-", "rede-"))]   # recurso externo: não há código a mudar
     return sorted(livres, key=lambda r: (-int(r["mandatory"] or 0), GRAVIDADE.get(r["severity"], 9), r["id"]))
 

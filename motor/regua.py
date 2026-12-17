@@ -91,6 +91,39 @@ def prosa(resposta):
     return "\n".join(troca(x) for x in resposta.splitlines())
 
 
+# Ordem do Lucas (17/12): achado fora do escopo só vira tarefa se for defeito de verdade (quebra o funcionamento, segurança,
+# segredo, perda de dados ou gasto). Vazio, comentário, estilo, nome, documentação e "só teste" vão para as anotações.
+_GRAVE = re.compile(r"quebr|falh[ao]|\berros?\b|\bbugs?\b|exce[çc][ãa]o|\btrava|crash|perd[ae]|corromp|seguran[çc]a|vulner|segredo|\bsenha|"
+                    r"\btoken|credencia|vaza|\bgast[oa]|\bcusto|cobran[çc]|inje[çc][ãa]o|incorret|\berrad|n[ãa]o funciona|regress[ãa]o|"
+                    r"deadlock|condi[çc][ãa]o de corrida|sobrescrev|\bapaga|la[çc]o infinito|escapa d", re.I)
+_LEVE = re.compile(r"\[\s*s[óo]\s+teste\s*\]|coment[áa]rio|\bestilo|cosm[ée]tic|renomea|nomenclatura|\bnome d[aeo]|document|docstring|"
+                   r"legibil|redund|sugest[ãa]o|sem a[çc][ãa]o|n[ãa]o [ée] (?:um |uma )?(?:defeito|falha|bug|erro)|sem (?:defeito|falha)|"
+                   r"nenhuma? (?:falha|defeito|a[çc][ãa]o)|s[óo] registro|apenas registro|heur[íi]stic|aceit[áa]vel", re.I)
+
+
+def defeito_de_verdade(item):
+    t = (item or "").strip()
+    return bool(t) and not _LEVE.search(t) and bool(_GRAVE.search(t))
+
+
+_NASCEU = re.compile(r"Achado fora do escopo de (\S+) \(auditoria\)")
+MAX_GERACOES = 2        # tarefa nascida de achado pode gerar achado novo no máximo por 2 gerações seguidas
+
+
+def geracao(db, chave):
+    """Quantos achados seguidos levaram até a tarefa `chave` (0 = tarefa comum)."""
+    n = 0
+    while n <= MAX_GERACOES + 1:
+        m = re.fullmatch(r"OC(\d+)", chave or "")
+        r = m and db.one("SELECT descr, fingerprint FROM issues WHERE id=?", (int(m[1]),))
+        if not r or not (r["fingerprint"] or "").startswith("aud-fora-"):
+            break
+        n += 1
+        pai = _NASCEU.search(r["descr"] or "")
+        chave = pai[1] if pai else ""
+    return n
+
+
 def pedido_de_correcao(lista):
     """O que o executor recebe na tentativa seguinte: a lista do auditor, exatamente como ele escreveu."""
     return ("CORREÇÕES PEDIDAS PELO AUDITOR (lista completa, exatamente como ele escreveu; é o que falta, não são novas regras):\n"

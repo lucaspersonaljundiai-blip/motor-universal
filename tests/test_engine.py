@@ -206,6 +206,7 @@ class ControlAndRecoveryTests(Base):
         db2 = Db(os.path.join(e.tmp, "m.db"))                       # "nova sessão": só o banco sobrevive
         eng2 = Engine(db2, {a.name: a for a in [e.agent("a2", "writer.py", "ok"), e.agent("aud", "auditor.py", APPROVE, code=False)]}, e.ws, None, {"stall_after": 300})
         prompt = eng2._prompt(db2.one("SELECT * FROM tasks"), {}, json.loads(db2.one("SELECT checkpoint FROM tasks")["checkpoint"]), 1)
+        self.assertIn("NÃO rode a suíte inteira", prompt)      # o motor roda depois: rodar duas vezes dobrava o tempo de cada tentativa
         self.assertIn("CHECKPOINT", prompt); eng2.run(max_steps=4)
         self.assertEqual(db2.one("SELECT state FROM tasks")["state"], "done"); db2.close()
 
