@@ -99,7 +99,7 @@ class RecurrenceAndSwitchTests(Base):
         eng.run(max_steps=12)
         self.assertEqual(self.state("A"), "blocked"); self.assertEqual(self.state("B"), "done")
         self.assertTrue(e.db.rows("SELECT * FROM issues WHERE state='blocked'"))       # nada escondido
-        self.assertFalse(e.db.rows("SELECT * FROM approvals"))       # ordem do Lucas (17/12): deixada de lado, sem pedido a ele
+        self.assertFalse(e.db.rows("SELECT * FROM approvals WHERE state='pending'"))   # ordem do Lucas (17/12): deixada de lado, sem pedido
         self.assertTrue(e.db.rows("SELECT * FROM control WHERE key LIKE 'delado:%' AND value<>''"))
         rep = eng.coverage_audit(1); self.assertFalse(rep["complete"])
 

@@ -82,7 +82,7 @@ class Regua(unittest.TestCase):
         self.rodar(eng)
         self.assertEqual(self.n_auditorias(), 1)
         self.assertEqual(self.tarefa()["state"], "blocked")           # código igual ao reprovado nunca é aprovado pela régua
-        self.assertIsNone(self.e.db.one("SELECT * FROM approvals"))     # e não vira pedido ao Lucas: fica deixada de lado
+        self.assertIsNone(self.e.db.one("SELECT * FROM approvals WHERE state='pending'"))     # não vira pedido ao Lucas: deixada de lado
 
     def test_auditoria_nao_grava_no_projeto(self):
         for vcs in (True, False):

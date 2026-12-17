@@ -366,6 +366,17 @@ class Engine:
             self.db.set_ctl(f"delado:{task['id']}", motivo)
             self.db.event("deixada_de_lado", task["id"], motivo=motivo)
             self._anotar(task["key"], motivo, "tarefa deixada de lado")
+        # "Guardada": a marca que o painel e a lista de espera já entendem como decisão tomada (não pede clique, não segura a
+        # fila). O registro nasce fechado pelo próprio motor: nunca fica pendente para o Lucas. Pedido antigo pendente é fechado.
+        chave = f"bloqueio:{task['id']}"
+        aid = self.db.get_ctl(chave)
+        a = self.db.one("SELECT id, state FROM approvals WHERE id=?", (int(aid),)) if (aid or "").isdigit() else None
+        if a and a["state"] == "pending":
+            self.db.exec("UPDATE approvals SET state='rejected:motor' WHERE id=? AND state='pending'", (a["id"],))
+        elif not a or not a["state"].startswith("rejected"):
+            novo = self.db.insert("approvals", kind="bloqueio", state="rejected:motor", ts=time.time(),
+                                  descr=f"Tarefa {task['key']} deixada de lado pelo motor (sem pedido): {motivo}"[:500])
+            self.db.set_ctl(chave, str(novo))
 
     def _toca_sensivel(self, tid):
         """True se algum arquivo da tarefa está na lista de sensíveis da publicação (sem lista legível: os imutáveis do sandbox)."""

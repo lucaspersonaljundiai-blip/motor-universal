@@ -80,7 +80,7 @@ def motivo(eng, r):
     if r in ("sem-missão", "ocioso"):
         n = db.one("SELECT COUNT(*) n FROM tasks t JOIN missions m ON m.id=t.mission_id WHERE m.state='active' AND t.state='blocked'")["n"]
         if n:
-            return r, f"a fila acabou e sobraram {n} tarefa(s) travada(s)", "responder aos pedidos no painel ou pôr uma tarefa nova na fila"
+            return r, f"a fila acabou; {n} tarefa(s) ficaram deixada(s) de lado e anotada(s)", "nada a fazer; pôr uma tarefa nova na fila, se quiser"
         return r, "a fila está vazia", "pôr uma tarefa nova na fila"
     if r == "aguardando-humano":
         return r, "o que sobrou na fila depende de você", "responder aos pedidos no painel"

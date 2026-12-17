@@ -116,7 +116,7 @@ class NuncaChamaOLucas(_Base):
     """Ordem do Lucas (17/12), defeitos 3 e 4: o motor nunca para esperando por ele."""
     def chamados(self, db=None):
         db = db or self.e.db
-        return db.rows("SELECT id FROM approvals") + db.rows("SELECT id FROM issues WHERE owner='lucas' AND state<>'resolved'")
+        return db.rows("SELECT id FROM approvals WHERE state='pending'") + db.rows("SELECT id FROM issues WHERE owner='lucas' AND state<>'resolved'")
 
     def test_tres_reprovacoes_com_testes_passando_aprova_sem_pedir(self):
         eng = self.motor(_regua.REPROVA + _regua.ACHADO, limits={"max_attempts_per_task": 9})

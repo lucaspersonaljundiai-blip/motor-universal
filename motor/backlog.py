@@ -145,7 +145,7 @@ def refazer(db, fila):
 def escrever_lista(db, fila):
     """LISTA.txt: como a fila está organizada agora (refeita a cada chamada, é barato)."""
     agora = db.rows("SELECT m.id mid, t.title, t.state FROM tasks t JOIN missions m ON m.id=t.mission_id "
-                    "WHERE m.id IN (SELECT mission_id FROM tasks WHERE state<>'done') ORDER BY m.id, t.prio, t.id")
+                    "WHERE m.state='active' AND m.id IN (SELECT mission_id FROM tasks WHERE state<>'done') ORDER BY m.id, t.prio, t.id")
     arquivos = sorted(f for f in os.listdir(fila) if f.endswith(".json"))
     linhas = [f"Lista de espera · {time.strftime('%d/%m %H:%M')} · {len(arquivos)} tarefas esperando", "",
               "EM ANDAMENTO / ENGATADAS (ja carregadas no motor)"]
