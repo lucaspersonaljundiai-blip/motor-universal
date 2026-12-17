@@ -17,6 +17,7 @@ INSTRUCAO = (
 _CAMPO = re.compile(r"(?:^|\||\n)[^\w|\n]*(arquivo|trecho|o\s+que\s+mudar|viola)[^\w|\n]*:", re.I)
 _REFERENCIA = re.compile(r"crit[eé]rio|aceite|contrato|requisito|\btest|escopo|tarefa|seguran[cç]a|segredo|regress|prote[cç]|protegid|"
                          r"\bitem\s*\d|AGENTS|SECURITY|ACCEPTANCE|MISSION|CLAUDE", re.I)
+_VAZIO = re.compile(r"\W*(?:n/?a|nada|nenhum[a]?|(?:nenhum[a]?|n[aã]o\s+h[aá]|sem)\s+(?:falhas?|problemas?|achados?)\b[^,;:]*)\W*", re.I)
 _MARCADOR = re.compile(r"^[-*•]\s+|^\d+[.)]\s+")
 
 
@@ -63,20 +64,20 @@ def _blocos(resposta):
 
 
 def separar(resposta, reprovado, sem_achado=None):
-    """(problemas do escopo, como escritos; achados fora do escopo). Aprovação só registra o que o auditor pôs na seção de fora;
-    reprovação não perde nada: o que não tem referência também vira achado fora do escopo."""
+    """(problemas do escopo, como escritos; achados fora do escopo). O que está na seção do escopo sem referência também vira achado
+    fora do escopo. Texto solto só conta na reprovação (na aprovação é a justificativa)."""
     blocos = _blocos(resposta)
     dentro = [b for s, b in blocos if s != "fora" and tem_referencia(b)]
     fora = [b for s, b in blocos if s == "fora"]
+    soltos = [(s, b) for s, b in blocos if s != "fora" and not tem_referencia(b)]
+    fora += [b for s, b in soltos if s == "dentro"]
     if reprovado:
-        soltos = [(s, b) for s, b in blocos if s != "fora" and not tem_referencia(b)]
-        fora += [b for s, b in soltos if s == "dentro"]
         livres = [b for s, b in soltos if not s]
         if livres and not dentro and not fora:          # sem seções: os itens da lista ou, sem lista, o texto todo
             itens = [b for b in livres if _MARCADOR.match(b) or campos(b)]
             fora += itens or [" ".join(livres)]
     limpos = (re.sub(r"^[-*\d.)\s]+", "", " ".join(f.split())).strip() for f in fora)
-    return dentro, [f[:300] for f in limpos if f and not (sem_achado and sem_achado.fullmatch(f.strip(" .;:!_`*()")))]
+    return dentro, [f[:300] for f in limpos if f and not _VAZIO.fullmatch(f) and not (sem_achado and sem_achado.fullmatch(f.strip(" .;:!_`*()")))]
 
 
 def prosa(resposta):

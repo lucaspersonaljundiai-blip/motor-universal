@@ -113,6 +113,13 @@ class Regua(unittest.TestCase):
         self.motor("acho que está bom").step()
         self.assertEqual(self.e.db.one("SELECT verdict FROM audits")["verdict"], "inconclusivo")
 
+    def test_aprovacao_nao_perde_anotacao_sem_referencia(self):
+        from motor import regua
+        self.assertEqual(regua.separar("VEREDITO: APROVADO\nFALHAS NO ESCOPO:\n- o desconto parece errado acima de 10 itens", False),
+                         ([], ["o desconto parece errado acima de 10 itens"]))
+        for vazio in ("Nenhuma.", "- Nenhuma falha encontrada no escopo.", "Não há falhas.", "- Sem problemas"):
+            self.assertEqual(regua.separar("VEREDITO: APROVADO\nFALHAS NO ESCOPO:\n" + vazio, False), ([], []), vazio)
+
     def test_aprovado_com_problema_do_escopo_nao_passa(self):
         self.assertEqual(self.motor("VEREDITO: APROVADO\nFALHAS NO ESCOPO:\n" + ACHADO).step(), "auditoria-reprovada")
 
