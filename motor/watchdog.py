@@ -78,7 +78,7 @@ def _block_issue(db, task_id, n):
                              "alta", task_id, fingerprint=f"recov-{task_id}")
 
 
-def _recover_one(db, task_id, now):
+def _recover_one(db, task_id, now, contar=True):
     """Recupera UMA tarefa em transação única: rechecagem da lease vencida, contador, transição e ocorrência são
     gravados juntos ou não são gravados. Quem perde a corrida (outra chamada já recuperou) não conta nada.
     Retorna (recuperada?, valor de pid:<id> a tratar após o commit)."""
@@ -89,9 +89,9 @@ def _recover_one(db, task_id, now):
         pid_val = db.get_ctl(f"pid:{task_id}")
         if pid_val and pid_val != "0":
             db.set_ctl(f"pid:{task_id}", "0")
-        n = int(db.get_ctl(f"recov:{task_id}") or 0) + 1    # recuperações seguidas sem tentativa concluída
+        n = int(db.get_ctl(f"recov:{task_id}") or 0) + contar    # recuperações seguidas sem tentativa concluída
         db.set_ctl(f"recov:{task_id}", str(n))
-        new_state = "blocked" if n >= MAX_RECOVERIES else "ready"
+        new_state = "blocked" if contar and n >= MAX_RECOVERIES else "ready"
         if not db.cas("UPDATE tasks SET state=?, lease_owner=NULL, lease_expires=0 WHERE id=? AND state='running' "
                       "AND lease_expires<?", (new_state, task_id, now)):
             raise RuntimeError(f"transição de recuperação da tarefa {task_id} não aplicada")   # ROLLBACK de tudo
@@ -99,7 +99,7 @@ def _recover_one(db, task_id, now):
             _block_issue(db, task_id, n)
             db.event("recovery_limit", task_id, recoveries=n)
         else:
-            db.event("recovered", task_id, reason="lease expirada")
+            db.event("recovered", task_id, reason="lease expirada" if contar else "o computador desligou")
     return True, pid_val
 
 
@@ -130,12 +130,19 @@ def _repair_blocked_without_issue(db):
             db.event("recovery_limit_repaired", t["id"], recoveries=int(c["value"]))
 
 
-def recover(db):
+def recover(db, desligou=None):
     """Após reinício: tarefas 'running' com lease expirada voltam a 'ready' (checkpoint preservado); na
-    MAX_RECOVERIES-ª recuperação seguida sem tentativa concluída ficam 'blocked' com ocorrência vinculada."""
+    MAX_RECOVERIES-ª recuperação seguida sem tentativa concluída ficam 'blocked' com ocorrência vinculada.
+    `desligou` = quando o computador ligou de novo: quem rodava antes disso parou por causa do desligamento, volta na hora (sem
+    esperar a lease vencer) e não conta como recuperação perdida."""
     now = time.time()
-    orphans = db.rows("SELECT id FROM tasks WHERE state='running' AND lease_expires<?", (now,))
     done = []
+    for o in db.rows("SELECT id FROM tasks WHERE state='running' AND updated<?", (desligou,)) if desligou else ():
+        if _recover_one(db, o["id"], 9e15, contar=False)[0]:     # o processo morreu com o computador: não há órfão a encerrar
+            done.append(o["id"])
+    if desligou:        # etapa de auditoria/envio interrompida: solta a lease do motor que morreu
+        db.exec("UPDATE tasks SET lease_owner=NULL, lease_expires=0 WHERE state IN (?,?) AND updated<?", (*STAGES, desligou))
+    orphans = db.rows("SELECT id FROM tasks WHERE state='running' AND lease_expires<?", (now,))
     for o in orphans:
         ok, pid_val = _recover_one(db, o["id"], now)
         if not ok:

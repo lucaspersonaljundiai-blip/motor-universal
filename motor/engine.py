@@ -6,9 +6,9 @@ Estados de tarefa: ready -> running -> (ready | blocked | awaiting_audit | await
 from __future__ import annotations
 import hashlib, json, os, re, socket, subprocess, sys, time, uuid
 
-from . import adapters, audit_diff, authz, issues, planner, publica, regua, sandbox, security, states, vcs, watchdog
+from . import adapters, audit_diff, authz, avisos, issues, planner, publica, regua, sandbox, security, states, temporarios, vcs, watchdog
 from .adapters import run_monitored
-from .resources import Budget
+from .resources import DIA, Budget
 
 STRATEGIES = [
     "",
@@ -169,6 +169,8 @@ class Engine:
         self.engine_dir = engine_dir
         self.manifest = security.engine_manifest(engine_dir) if engine_dir else None
         self.heartbeat_path = self.cfg.get("heartbeat")
+        if self.cfg.get("temporarias"):
+            temporarios.REGISTRO = self.cfg["temporarias"]
 
     # ---------- controle ----------
     def halted(self):
@@ -201,7 +203,16 @@ class Engine:
         a guarda faz o inverso. Assim nenhuma tarefa começa depois de a guarda já ter decidido trocar."""
         self.db.set_ctl("motor_ocupado", "1")
         try:
-            return self._step()
+            if not getattr(self, "_comecou", False):     # primeiro passo: o computador desligou no meio do trabalho?
+                self._comecou = True
+                ligou = avisos.seguro(avisos.volta, self)
+                if ligou:
+                    watchdog.recover(self.db, desligou=ligou); temporarios.meias_copias(self.workdir)
+                temporarios.limpar()
+            r = self._step()
+            temporarios.limpar(minhas=True)              # entre tarefas nada que o motor criou está em uso
+            avisos.seguro(avisos.gasto, self); avisos.seguro(avisos.parada, self, r)
+            return r
         finally:
             self.db.set_ctl("motor_ocupado", "0")
 
@@ -229,8 +240,10 @@ class Engine:
         if not m:
             return "sem-missão"          # ocioso não consome orçamento nem pede ampliação
         reason = self.budget.check()
+        self._limite = reason
         if reason:
-            issues.request_human(self.db, "despesa", reason, "ampliar o limite exige Lucas")   # deduplicado
+            if not reason.startswith(DIA):       # o teto do dia volta sozinho à meia-noite: não pede nada ao Lucas
+                issues.request_human(self.db, "despesa", reason, "ampliar o limite exige Lucas")   # deduplicado
             return "limite"
         waiting = False
         # OC118: tarefa aprovada/testada de QUALQUER missão ativa segue; missão travada esperando o Lucas não segura a fila
@@ -453,7 +466,8 @@ class Engine:
         spec = json.loads(task["spec"])
         if not watchdog.acquire(self.db, task["id"], self.owner, self.cfg.get("lease_ttl", watchdog.LEASE_TTL)):
             return "duplicado-evitado"
-        ex = self.pick_executor(task, spec)
+        feito = self._ja_escrito(task)
+        ex = self.registry[feito["executor"]] if feito else self.pick_executor(task, spec)
         if ex is None:
             watchdog.release(self.db, task["id"], self.owner, "ready")
             if any(a.can("code") and a.available() for a in self.registry.values()):
@@ -463,6 +477,7 @@ class Engine:
             issues.request_human(self.db, "credencial", "Nenhum executor disponível: instalar/autenticar um agente",
                                  "sem executor de código operacional o motor não executa nenhuma tarefa", task["id"])
             return "sem-executor"
+        avisos.seguro(avisos.andando, self)
         prior = self.db.rows("SELECT * FROM attempts WHERE task_id=? ORDER BY id", (task["id"],))
         last_fail = [a for a in prior if a["outcome"] != "ok"]
         repeats = 0
@@ -498,11 +513,13 @@ class Engine:
                                no_progress_after=self.cfg.get("no_progress_after", 1800), no_progress_kill=self.cfg.get("no_progress_kill"))
         mon.start()
         t0 = time.time()
-        res = ex.run(prompt, exec_dir, security.clean_env(), self.cfg["executor_timeout"], mon.on_activity, mon.should_stop,
+        # interrompida depois de o código ficar pronto: segue direto para os testes, sem pagar a IA outra vez
+        res = adapters.Result(True, feito["saida"], returncode=0, stdout=feito["saida"]) if feito else ex.run(prompt, exec_dir, security.clean_env(), self.cfg["executor_timeout"], mon.on_activity, mon.should_stop,
                      on_start=lambda pid: self.db.set_ctl(f"pid:{task['id']}", f"{pid}:{sandbox.proc_ctime(pid) or 0}"))
         self.db.set_ctl(f"pid:{task['id']}", "0")
         mon.stop()
-        self.budget.record(task["id"], ex.name, res.cost, res.seconds)
+        if not feito:
+            self.budget.record(task["id"], ex.name, res.cost, res.seconds)
         problems = []
         rejected = {}
         rejected_inj = []
@@ -608,6 +625,8 @@ class Engine:
         test_out, test_ok = "", False
         if not problems:
             tested = self._task_hashes(task["id"])      # lido ANTES dos testes: edição durante eles é detectada depois
+            self.db.set_ctl(f"feito:{task['id']}", json.dumps({"executor": ex.name, "digest": self._digest(tested),
+                                                               "saida": security.redact(res.output if res.stdout is None else res.stdout)[-8000:]}))
             with self._alive(task["id"]):
                 test_out, test_ok = self._run_tests(spec, mon)
             if not test_ok and self.halted():       # testes interrompidos por pausa/emergência: não penaliza
@@ -626,6 +645,7 @@ class Engine:
                            detail=json.dumps({"problems": problems, "tail": (test_out or out)[-1500:]}))
             self.db.cas("UPDATE tasks SET attempts=attempts+1, executor=? WHERE id=?", (ex.name, task["id"]))
             self.db.set_ctl(f"recov:{task['id']}", "0")    # tentativa concluída: zera o contador de recuperações
+            self.db.set_ctl(f"feito:{task['id']}", "")
         watchdog.checkpoint(self.db, task["id"], note="fim de tentativa", executor=ex.name, outcome=outcome,
                             ws_hash=ws_hash, output=(test_out or out)[-2000:], problems=problems)
 
@@ -645,6 +665,14 @@ class Engine:
             return self._audit_stage(self.db.one("SELECT * FROM tasks WHERE id=?", (task["id"],)))
         finally:
             self._release_stage(task["id"])
+
+    def _ja_escrito(self, task):
+        """Trabalho de uma tentativa interrompida nos testes, se os arquivos continuam exatamente como ficaram; senão None."""
+        d = json.loads(self.db.get_ctl(f"feito:{task['id']}") or "{}")
+        if not d or d["executor"] not in self.registry or d["digest"] != self._digest(self._task_hashes(task["id"])):
+            return None
+        self.db.event("retomada_nos_testes", task["id"], executor=d["executor"])
+        return d
 
     def _prompt(self, task, spec, cp, strategy):
         p = [self._instructions(),
@@ -669,13 +697,14 @@ class Engine:
         if not cmd:
             return "sem test_cmd definido", False       # sem teste executável, sem aprovação
         copy = sandbox.disposable_copy(self.workdir)     # testes rodam código do executor: nunca no projeto real
+        tmp = temporarios.nova("motor-tmp-")             # o que os testes deixarem na pasta temporária sai junto
         try:
             log = self.cfg.get("test_log")
 
             def run(command):
                 if log:     # acompanhamento ao vivo: um nome de teste por linha; o resultado é o mesmo
                     command = re.sub(r"-m unittest (discover )?(?!-v)", r"-m unittest \1-v ", command)
-                return run_monitored(command, copy.path, security.clean_env(), None, spec.get("test_timeout", 600),
+                return run_monitored(command, copy.path, security.clean_env({"TEMP": tmp, "TMP": tmp}), None, spec.get("test_timeout", 600),
                                      mon.on_activity, self._halt_signal, shell=True, log=log)
             r = run(cmd)
             out, ok = r.output, r.ok
@@ -684,7 +713,7 @@ class Engine:
                 r = run(aceite)
                 out, ok = f"{out}\n--- aceite ---\n{r.output}", r.ok
         finally:
-            copy.cleanup()
+            copy.cleanup(); temporarios.apagar(tmp)
         return security.redact(out), ok
 
     @staticmethod
@@ -878,6 +907,7 @@ class Engine:
         if no_diff:
             res = adapters.Result(False, f"auditor só-texto sem o código da tarefa: {no_diff}")
         else:
+            avisos.seguro(avisos.andando, self)
             with self._alive():
                 res = aud.run(prompt, adir, security.clean_env(), self.cfg.get("audit_timeout", 900), None, self._halt_signal,
                               mode="audit")
@@ -889,6 +919,8 @@ class Engine:
             self.db.event("audit_halted", task["id"], motivo=self.halted() or "interrompida", etapa="auditoria")
             return self.halted() or "interrompida"
         notes = security.redact(res.output)
+        if not no_diff:
+            avisos.seguro(avisos.auditor, self, aud.name, "" if res.ok else notes.strip()[-300:] or res.killed or "sem resposta")
         transient = (not res.ok and states.is_quota(notes)) or _connection_down(res, notes)   # cota/rede: volta sozinho
         if not res.ok and states.is_quota(notes):
             self._mark_unavailable(aud.name, notes.strip()[-200:])

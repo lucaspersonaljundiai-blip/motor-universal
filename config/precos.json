@@ -1,0 +1,17 @@
+{
+ "conferido_em": "2026-12-16",
+ "fontes": ["https://developers.openai.com/api/docs/pricing", "https://api-docs.deepseek.com/quick_start/pricing"],
+ "unidade": "US$ por milhao de tokens. Na assinatura da Codex e da Claude o valor e o equivalente na API, nao uma cobranca.",
+ "codex_sem_modelo": "gpt-6.3-astra",
+ "deepseek_desconhecido": "deepseek-v4-pro",
+ "modelos": {
+  "gpt-6.3-astra": {"entrada": 8.0, "cache": 0.40, "escrita_cache": 10.0, "saida": 40.0},
+  "gpt-6.2-astra": {"entrada": 8.0, "cache": 0.40, "escrita_cache": 10.0, "saida": 40.0},
+  "gpt-6.2-sol": {"entrada": 2.0, "cache": 0.10, "escrita_cache": 2.5, "saida": 10.0},
+  "gpt-6.1-terra": {"entrada": 1.0, "cache": 0.05, "escrita_cache": 1.25, "saida": 5.0},
+  "gpt-6-luna": {"entrada": 0.10, "cache": 0.01, "escrita_cache": 0.125, "saida": 0.50},
+  "deepseek-flash": {"entrada": 0.30, "cache": 0.006, "saida": 1.2, "fora_do_pico": 0.5},
+  "deepseek-v4-pro": {"entrada": 1.32, "cache": 0.044, "saida": 3.96, "fora_do_pico": 0.5}
+ },
+ "apelidos": {"deepseek-chat": "deepseek-flash", "deepseek-v4-flash": "deepseek-flash"}
+}

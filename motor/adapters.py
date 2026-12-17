@@ -4,7 +4,7 @@ from __future__ import annotations
 import json, os, shutil, subprocess, sys, threading, time, urllib.request, urllib.error, glob, re
 from dataclasses import dataclass, field
 
-from . import sandbox, security
+from . import precos, sandbox, security
 import tomllib
 
 
@@ -211,6 +211,34 @@ def read_cost(res):
     return res
 
 
+def read_codex(res, argv):
+    """Saída `exec --json` da Codex (um evento por linha): soma o consumo informado e devolve a resposta final em stdout e o texto
+    legível em output. Linha que não é evento fica como está. Na assinatura, o valor é o equivalente na API, não uma cobrança."""
+    final, uso, linhas = "", {}, []
+    for linha in res.output.splitlines():
+        try:
+            d = json.loads(linha)
+        except ValueError:
+            d = None
+        if not isinstance(d, dict) or not isinstance(d.get("type"), str):
+            linhas.append(linha)
+            continue
+        item = d.get("item") if isinstance(d.get("item"), dict) else {}
+        if d["type"] == "item.completed":
+            if item.get("type") == "agent_message":
+                final = str(item.get("text") or "")
+            linhas += [str(item[k]) for k in ("command", "text", "aggregated_output", "message") if item.get(k)]
+        elif d["type"] == "turn.completed" and isinstance(d.get("usage"), dict):
+            for k, v in d["usage"].items():
+                uso[k] = uso.get(k, 0) + (v if isinstance(v, int) else 0)
+        elif d["type"] in ("error", "turn.failed"):
+            e = d.get("error")
+            linhas.append("ERRO: " + str(d.get("message") or (e.get("message") if isinstance(e, dict) else e) or ""))
+    modelo = next((argv[i + 1] for i, a in enumerate(argv[:-1]) if a in ("-m", "--model")), None)
+    res.output, res.stdout, res.cost = "\n".join(linhas) + "\n", final, precos.codex(uso, modelo)
+    return res
+
+
 def _program_name(path):
     name = os.path.basename(str(path).replace("\\", "/")).lower()
     stem, ext = os.path.splitext(name)
@@ -317,6 +345,8 @@ class CommandAdapter(Adapter):
         argv = without_user_connectors([exe, *base[1:]])
         res = run_monitored(argv, cwd, env or security.clean_env(), prompt, timeout, on_activity, should_stop,
                             shell=exe.lower().endswith((".cmd", ".bat")), on_start=on_start)
+        if "exec" in base and "--json" in base:
+            return read_codex(res, base)
         return read_cost(res) if ("--output-format", "json") in zip(base, base[1:]) else res
 
 
@@ -353,9 +383,24 @@ class DeepSeekAdapter(Adapter):
                 data = json.load(r)
             text = data["choices"][0]["message"]["content"]
             if on_activity: on_activity("output")
-            return Result(True, security.redact(text, [key]), seconds=time.time() - t0, returncode=0)
-        except (urllib.error.URLError, KeyError, ValueError, TimeoutError) as e:
-            return Result(False, security.redact(f"falha de conexão/resposta: {type(e).__name__}", [key]), seconds=time.time() - t0)
+            custo = precos.deepseek(data.get("usage") or {}, data.get("model") or self.model)
+            return Result(True, security.redact(text, [key]), custo, seconds=time.time() - t0, returncode=0)
+        except urllib.error.HTTPError as e:                  # o serviço respondeu: o motivo dele vai inteiro para o aviso
+            erro = f"a DeepSeek recusou: HTTP {e.code}: {_motivo_http(e)}"
+        except (OSError, KeyError, IndexError, TypeError, ValueError) as e:
+            erro = f"falha de conexão/resposta: {type(e).__name__}: {e}"
+        return Result(False, security.redact(erro, [key])[:400], seconds=time.time() - t0)
+
+
+def _motivo_http(e):
+    try:
+        corpo = e.read(4000).decode("utf-8", "replace")
+    except (OSError, ValueError, AttributeError):
+        return str(e.reason)
+    try:
+        return str(json.loads(corpo)["error"]["message"])
+    except (ValueError, KeyError, TypeError):
+        return corpo.strip() or str(e.reason)
 
 
 def default_registry():
@@ -462,6 +507,10 @@ def load_registry(config_path=None):
             if e["name"] == DeepSeekAdapter.name:
                 continue        # o auditor não é substituível por configuração (desligar pode: a tarefa espera)
             reg[e["name"]] = CommandAdapter(e["name"], e["argv"], e.get("capabilities", {}), e.get("vendor", ""), e.get("audit_argv"))
+    for a in reg.values():      # a Codex só informa o consumo (e o custo) com --json
+        for argv in ((a.argv, a.audit_argv) if isinstance(a, CommandAdapter) and "codex" in a.identity() else ()):
+            if argv and "exec" in argv and "--json" not in argv:
+                argv.insert(argv.index("exec") + 1, "--json")
     # regra em código (ordem do Lucas): vale com ou sem arquivo local
     real = config_path is None or os.path.basename(os.path.dirname(os.path.abspath(config_path))).lower() == "config"
     for a in reg.values():

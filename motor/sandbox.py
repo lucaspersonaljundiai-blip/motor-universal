@@ -11,9 +11,9 @@ LIMITES CONHECIDOS (ver ROADMAP): não há isolamento de sistema de arquivos em 
 um executor malicioso ainda poderia ler arquivos legíveis pelo usuário fora da cópia. Mitiga-se com ambiente limpo,
 restrição de ferramentas por CLI, sandbox próprio do Codex e verificação posterior de arquivos de configuração."""
 from __future__ import annotations
-import ctypes, errno, fnmatch, os, shutil, tempfile, uuid
+import ctypes, errno, fnmatch, os, shutil, tempfile, time, uuid
 
-from . import security
+from . import security, temporarios
 
 IMMUTABLE_GLOBS = [
     ".claude/*", ".codex/*", ".git/*", ".github/*", ".mcp.json", ".vscode/*",
@@ -68,6 +68,37 @@ def resume(popen):
         return _ntdll.NtResumeProcess(int(popen._handle)) >= 0
     except (OSError, AttributeError, TypeError, ValueError):
         return False
+
+
+def ligou_em():
+    """Quando este computador ligou e o usuário entrou (epoch), ou None. A hora da entrada cobre a inicialização rápida do
+    Windows, em que o relógio do sistema não zera ao desligar."""
+    if not IS_NT:
+        return None
+    from ctypes import wintypes as wt
+
+    class Info(ctypes.Structure):
+        _fields_ = [("state", ctypes.c_int), ("sessao", wt.DWORD), ("n", wt.DWORD * 6), ("a", wt.WCHAR * 32), ("b", wt.WCHAR * 17),
+                    ("c", wt.WCHAR * 21), ("conectou", ctypes.c_longlong), ("desconectou", ctypes.c_longlong),
+                    ("tecla", ctypes.c_longlong), ("entrou", ctypes.c_longlong), ("agora", ctypes.c_longlong)]
+    k = ctypes.WinDLL("kernel32"); k.GetTickCount64.restype = ctypes.c_ulonglong
+    ligou = time.time() - k.GetTickCount64() / 1000
+    try:
+        w = ctypes.WinDLL("wtsapi32")
+        w.WTSQuerySessionInformationW.argtypes = [wt.HANDLE, wt.DWORD, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wt.DWORD)]
+        w.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+        p, n = ctypes.c_void_p(), wt.DWORD()
+        if w.WTSQuerySessionInformationW(None, 0xFFFFFFFF, 24, ctypes.byref(p), ctypes.byref(n)):
+            try:
+                if n.value >= ctypes.sizeof(Info):
+                    entrou = ctypes.cast(p, ctypes.POINTER(Info)).contents.entrou / 1e7 - 11_644_473_600
+                    if ligou < entrou <= time.time():
+                        ligou = entrou
+            finally:
+                w.WTSFreeMemory(p)
+    except OSError:
+        pass
+    return ligou
 
 
 def proc_ctime(pid):
@@ -184,7 +215,7 @@ class Sandbox:
     def __init__(self, source, track=True, code=False):
         self.code = code                # só na cópia de testes: código-fonte com "credentials" no nome entra
         self.source = os.path.abspath(source)
-        self.path = tempfile.mkdtemp(prefix="motor-sbx-")
+        self.path = temporarios.nova("motor-sbx-")
         self._copy()
         self.start = security.file_hashes(self.path) if track else {}
 
@@ -354,7 +385,7 @@ class Sandbox:
         return applied, rejected
 
     def cleanup(self):
-        shutil.rmtree(self.path, ignore_errors=True)
+        temporarios.apagar(self.path)
 
 
 def disposable_copy(source):
@@ -394,8 +425,8 @@ def task_view(source, files):
         tree = None                                         # repositório sem commits: nada gravado, base vazia
     else:
         raise OSError(f"git rev-parse HEAD falhou: {(h.stderr or '').strip()[:300]}")
-    base = tempfile.mkdtemp(prefix="motor-head-")
-    idx = tempfile.mkdtemp(prefix="motor-idx-")
+    base = temporarios.nova("motor-head-")
+    idx = temporarios.nova("motor-idx-")
     try:
         env = {**os.environ, "GIT_INDEX_FILE": os.path.join(idx, "index")}   # índice temporário: o do usuário fica intocado
         for args in ((["read-tree", tree], ["checkout-index", "-a", "-f"]) if tree else ()):

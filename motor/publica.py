@@ -4,9 +4,9 @@ Coisa sensível (lista em config/publicacao.json, que nenhum executor altera) vi
 guardada; o guarda confere a nova antes de ligar o motor nela e volta sozinho se a conferência falhar.
 A política usada é sempre a da versão EM USO: a versão candidata nunca afrouxa a própria trava. Na dúvida, não publica."""
 from __future__ import annotations
-import ast, fnmatch, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, time
+import ast, fnmatch, hashlib, json, os, re, subprocess, sys, time
 
-from . import issues, release, sandbox, security
+from . import issues, release, sandbox, security, temporarios
 from .adapters import run_monitored
 
 MARCA = "PUBLICACAO.json"        # em state/releases: a publicação que o guarda ainda precisa conferir
@@ -139,7 +139,7 @@ def _comando(modelo, **kw):
 class _Clone:
     """Cópia presa no commit exato: um commit novo do motor no meio do caminho não muda o que é testado nem o que sai."""
     def __init__(self, repo, sha):
-        self.path = tempfile.mkdtemp(prefix="publicar-")
+        self.path = temporarios.nova("publicar-")
         try:
             _git(repo, "clone", "-q", "--shared", "--no-checkout", os.path.abspath(repo), self.path)
             _git(self.path, "checkout", "-q", "--detach", sha)
@@ -148,12 +148,7 @@ class _Clone:
             raise
 
     def apagar(self):
-        def solta(f, p, _):
-            try:
-                os.chmod(p, stat.S_IWRITE); f(p)
-            except OSError:
-                pass
-        shutil.rmtree(self.path, onerror=solta)
+        temporarios.apagar(self.path)
 
 
 def passo(eng):
@@ -269,16 +264,16 @@ def _hora_do_lote(db, pol):
 
 def _testar(eng, repo, sha, pol):
     """'' = tudo passou; texto = final da falha; None = interrompido por pausa/emergência."""
-    copia = _Clone(repo, sha)
+    copia, tmp = _Clone(repo, sha), temporarios.nova("motor-tmp-")
     try:
         with eng._alive():
             for modelo in pol["testes"]:
-                r = run_monitored(_comando(modelo), copia.path, security.clean_env(), None, pol.get("tempo_testes", 2700), None,
+                r = run_monitored(_comando(modelo), copia.path, security.clean_env({"TEMP": tmp, "TMP": tmp}), None, pol.get("tempo_testes", 2700), None,
                                   eng._halt_signal, shell=True, log=eng.cfg.get("test_log"))
                 if not r.ok:
                     return None if eng.halted() else (security.redact(r.output).strip() or r.killed or "sem saída")
     finally:
-        copia.apagar()
+        copia.apagar(); temporarios.apagar(tmp)
     return ""
 
 

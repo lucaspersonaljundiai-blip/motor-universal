@@ -22,7 +22,7 @@ def compile_patterns(extra=None):
 
 
 QUOTA = [r"(?i)usage limit", r"(?i)rate[ _-]?limit", r"(?i)quota (?:exceeded|exhausted)",
-         r"(?i)credit balance (?:is )?too low", r"(?i)insufficient (?:credits|quota)", r"(?i)too many requests"]
+         r"(?i)credit balance (?:is )?too low", r"(?i)insufficient (?:credits|quota|balance)", r"(?i)\bHTTP (?:402|429)\b", r"(?i)too many requests"]
 
 
 def is_quota(text, compiled=None):
@@ -34,7 +34,7 @@ def is_quota(text, compiled=None):
 # Como a cota: o agente fica indisponível por um tempo e a tentativa NÃO é gasta (não é falha de código).
 CONNECTION = [r"(?i)workspace routing discovery failed", r"(?i)\breconnecting\b", r"(?i)stream (?:disconnected|closed)",
               r"(?i)connection (?:refused|reset|lost|error|closed|timed out)", r"(?i)\b(?:econnreset|econnrefused|enotfound|etimedout|eai_again)\b",
-              r"(?i)network (?:error|unreachable)", r"(?i)fetch failed", r"(?i)socket hang up", r"(?i)falha de conex[aã]o"]
+              r"(?i)network (?:error|unreachable)", r"(?i)fetch failed", r"(?i)socket hang up", r"(?i)falha de conex[aã]o", r"(?i)\bHTTP 5\d\d\b"]
 
 
 def is_connection(text):

@@ -65,6 +65,10 @@ def pid_alive(pid):
     return process_mark(pid) is not None
 
 
+SEM_MOTOR = {"banco_inacessivel": ("não consigo ler o banco do motor", "nada a fazer, tento de novo a cada minuto"),
+             "release_invalida": ("nenhuma versão íntegra do motor para ligar", "publicar uma versão")}
+
+
 def boot_time():
     """Quando o sistema ligou (epoch), ou None se não for possível saber."""
     if os.name != "nt":
@@ -402,12 +406,18 @@ class Guard:
             return "recuperado" if self.proc else "release_invalida"
         self.start_daemon("inicio"); return "iniciado" if self.proc else "release_invalida"
 
+    def avisar(self, r):
+        """O motor não pôde nem ligar (ele mesmo não consegue avisar): diz no diário uma vez por motivo."""
+        if r in SEM_MOTOR and r != getattr(self, "_avisado", None):
+            publica.anotar(self.state, "Parado por: {}. Para voltar: {}.".format(*SEM_MOTOR[r]), "falta")
+        self._avisado = r
+
     def loop(self):
         self.acquire(); self.log("guarda_iniciada", pid=os.getpid())
         try:
             while True:
                 try:
-                    self.run_once()
+                    self.avisar(self.run_once())
                 except Exception as e:                       # a guarda nunca morre por erro de uma verificação
                     self.log("erro_na_verificacao", erro=type(e).__name__)
                 time.sleep(self.interval)

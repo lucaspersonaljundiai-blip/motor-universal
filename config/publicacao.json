@@ -7,11 +7,11 @@
   ".env", ".env.*", "*credentials*", "*secret*", "*.pem", "*id_rsa*", "*.pth", "sitecustomize.py", "usercustomize.py", "requirements*.txt",
   "tests/*", "acceptance/*",
   "motor/resources.py", "motor/security.py", "motor/authz.py", "motor/sandbox.py", "motor/adapters.py", "motor/vcs.py", "motor/deps.py",
-  "motor/regua.py", "motor/audit_diff.py", "motor/publica.py", "motor/release.py", "motor/guard.py"
+  "motor/regua.py", "motor/audit_diff.py", "motor/publica.py", "motor/precos.py", "motor/temporarios.py", "motor/watchdog.py", "motor/release.py", "motor/guard.py"
  ],
  "funcoes": {
   "motor/engine.py": ["(fora de função)", "_split_auditoria", "_fora_do_portugues", "__init__", "halted", "_halt_signal", "integrity_ok", "step", "_step",
-   "_unblock_human", "_diagnose", "_correcoes", "_run_tests", "_acceptance_cmd", "pick_auditor", "_audit*", "_reprovar", "_escalate_no_files",
+   "_unblock_human", "_diagnose", "_ja_escrito", "_correcoes", "_run_tests", "_acceptance_cmd", "pick_auditor", "_audit*", "_reprovar", "_escalate_no_files",
    "_authorized", "_task_hashes", "_digest", "_evidence_digest", "_content_changed", "_reject_changed", "_finalize*", "coverage_audit"],
   "motor/issues.py": ["request_human", "approve", "close_human_issue", "_MARK_OK"],
   "motor/cli.py": ["build", "_may_publish", "_human_order", "main"],
