@@ -84,37 +84,46 @@ class Publicacao(unittest.TestCase):
         self.assertEqual(self.atual(), self.base)
         self.assertTrue(self.e.db.rows("SELECT id FROM issues WHERE fingerprint LIKE 'publicacao-testes-%'"))
 
-    def test_arquivo_sensivel_espera_o_lucas_e_sai_depois_do_sim(self):
+    def feitas(self, *tarefas):
+        """Roda cada tarefa (nome, escritas) até o fim, uma por vez, sem publicar: dá commits separados e todos aprovados."""
+        for nome, escritas in tarefas:
+            self.e.mission([self.e.task(nome, test_cmd=f'"{PY}" -c "pass"')])
+            eng = self.motor(*escritas); eng.cfg.pop("publicacao"); self.rodar(eng, 8)
+            self.assertEqual(self.e.db.one("SELECT state FROM tasks WHERE key=?", (nome,))["state"], "done")
+
+    def test_arquivo_sensivel_fica_de_fora_sem_pedir_nada_ao_lucas(self):
         self.e.mission([self.e.task()])
         eng = self.motor("out.txt=ok", "motor/guard.py=G = 2")
         self.assertNotIn("publicada", self.rodar(eng))
         self.assertEqual(self.atual(), self.base)
-        p = self.e.db.rows("SELECT * FROM approvals WHERE kind='publicacao'")
-        self.assertEqual([x["state"] for x in p], ["pending"])            # um pedido só, sem repetir
-        self.assertIn("motor/guard.py", p[0]["descr"])
-        issues.approve(self.e.db, p[0]["id"], by="lucas")
-        self.assertIn("publicada", self.rodar(eng, 3)); self.assertEqual(self.atual(), self.cabeca())
+        self.assertFalse(self.e.db.rows("SELECT id FROM approvals WHERE kind='publicacao'"))      # nada para o Lucas clicar
+        self.assertFalse(self.e.db.rows("SELECT id FROM issues WHERE owner='lucas' AND state<>'resolved'"))
+        d = self.diario(); self.assertIn("ficou de fora", d.lower()); self.assertIn("motor/guard.py", d)
+        self.assertEqual(d.lower().count("ficou de fora"), 1)                                      # anota uma vez, não a cada passo
 
-    def test_recusado_nao_publica_nem_pergunta_de_novo(self):
-        self.e.mission([self.e.task()])
-        eng = self.motor("out.txt=ok", "motor/guard.py=G = 2"); self.rodar(eng)
-        self.e.db.exec("UPDATE approvals SET state='rejected:lucas'")
-        self.assertNotIn("publicada", self.rodar(eng))
-        self.assertEqual(self.e.db.one("SELECT COUNT(*) n FROM approvals")["n"], 1)
+    def test_o_que_vem_antes_do_sensivel_sai_e_o_resto_espera_sem_parar_o_motor(self):
+        self.feitas(("A", ("a.txt=1",)), ("B", ("motor/guard.py=G = 2",)), ("C", ("c.txt=1",)))
+        a, b = self.e.g("rev-list", "--reverse", f"{self.base}..motor/work").split()[:2]
+        self.assertIn("publicada", self.rodar(self.motor(), 6)); self.assertEqual(self.atual(), a[:12])
+        self.assertNotEqual(self.atual(), self.cabeca())
+        self.assertNotIn("publicada", self.rodar(self.motor(), 6)); self.assertEqual(self.atual(), a[:12])
+        self.assertFalse(self.e.db.rows("SELECT id FROM approvals WHERE kind='publicacao'"))
+        self.assertIn("motor/guard.py", self.diario())
 
-    def test_publicada_pelo_botao_encerra_o_pedido_antigo(self):
-        self.e.mission([self.e.task()])
-        eng = self.motor("out.txt=ok", "motor/guard.py=G = 2"); self.rodar(eng)
-        release.create(self.e.ws, self.st); self.rodar(eng, 2)            # o Lucas publicou pelo painel, sem responder ao pedido
-        self.assertTrue(self.e.db.one("SELECT state FROM approvals")["state"].startswith("encerrado:"))
-        self.assertFalse(self.e.db.rows("SELECT id FROM issues WHERE fingerprint LIKE 'human-publicacao%' AND state<>'resolved'"))
+    def test_o_sim_do_lucas_pelo_painel_ainda_publica_o_sensivel(self):
+        self.feitas(("A", ("a.txt=1",)), ("B", ("motor/guard.py=G = 2",)))
+        release.create(self.e.ws, self.st)                       # o Lucas publicou tudo pelo botão do painel
+        self.assertEqual(self.atual(), self.cabeca())
+        self.assertNotIn("publicada", self.rodar(self.motor(), 3))
 
-    def test_commit_feito_fora_do_motor_espera_o_lucas(self):
+    def test_commit_feito_fora_do_motor_fica_de_fora_sem_pedir_nada(self):
         self.e.mission([self.e.task()])
         eng = self.motor(); eng.cfg.pop("publicacao"); self.rodar(eng, 3)
         self.grava("motor/a.py", "V = 9\n"); self.e.g("commit", "-qm", "na mao", "--", "motor/a.py")
-        self.assertNotIn("publicada", self.rodar(self.motor(), 4))
-        self.assertIn("fora do motor", self.e.db.one("SELECT descr FROM approvals WHERE kind='publicacao'")["descr"])
+        self.rodar(self.motor(), 4)                                  # sai só a tarefa; o commit à mão fica de fora
+        self.assertNotEqual(self.atual(), self.cabeca())
+        self.assertFalse(self.e.db.rows("SELECT id FROM approvals WHERE kind='publicacao'"))
+        self.assertIn("fora do motor", self.diario())
 
     def test_historia_diferente_da_versao_em_uso_avisa_e_nao_publica(self):
         self.e.mission([self.e.task()])
@@ -162,12 +171,17 @@ class Publicacao(unittest.TestCase):
         from motor import publica, sandbox
         raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         pol = publica.politica(os.path.join(raiz, "config", "publicacao.json"))
-        for arq in ("motor/resources.py", "motor/security.py", "motor/authz.py", "motor/sandbox.py", "motor/credentials.py", "motor/publica.py",
-                    "motor/guard.py", "motor/release.py", "motor/regua.py", "config/publicacao.json", "config/adapters.json", "CLAUDE.md",
-                    "AGENTS.md", ".claude/settings.json", ".env", "tests/test_x.py", "acceptance/test_x.py"):
+        for arq in ("motor/resources.py", "motor/precos.py", "config/precos.json", "motor/security.py", "motor/credentials.py", ".env", "motor/secrets.py",
+                    "motor/regua.py", "motor/audit_diff.py", "motor/authz.py", "motor/publica.py", "motor/release.py", "motor/guard.py", "motor/watchdog.py",
+                    "config/publicacao.json"):
             self.assertTrue(sandbox._match(arq, pol["sensiveis"]), arq)
+        for arq in ("tests/test_x.py", "acceptance/test_x.py", "docs/RELEASES.md", "CLAUDE.md", "AGENTS.md", ".claude/settings.json", "config/adapters.json",
+                    "motor/engine_util.py", "motor/temporarios.py", "motor/cli.py", "README.md"):
+            self.assertFalse(sandbox._match(arq, pol["sensiveis"]), arq)           # a ordem do Lucas: só a lista curta é sensível
         for palavra in ("MOTOR_CFG", "max_cost", "NEXUS", "a Lara", "Time Sanguíneo", "time sanguineo"):
             self.assertTrue(publica.palavra_sensivel(palavra, pol), palavra)
+        for palavra in ("testes", "documentação", "função comum"):
+            self.assertFalse(publica.palavra_sensivel(palavra, pol), palavra)
         self.assertTrue(sandbox._match("config/publicacao.json", sandbox.IMMUTABLE_GLOBS))      # nenhum executor muda a lista
 
     # ---- conferência depois de publicar e volta automática

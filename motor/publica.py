@@ -201,13 +201,17 @@ def _passo(eng, cfg):
     chaves, sem = origem(db, repo, atual, sha)
     motivos = sensiveis(repo, atual, sha, pol) + ([f"{len(sem)} mudança(s) feita(s) fora do motor ({sem[0][:7]})"] if sem else [])
     if motivos and not liberado:
-        marca = hashlib.sha256(json.dumps(motivos).encode()).hexdigest()
-        if pedido and pedido.get("marca") == marca:
-            return None                                  # ele já recusou exatamente isto
-        aid = issues.request_human(db, "publicacao", f"Publicar a versão {sha[:7]} (tarefas: {', '.join(chaves) or 'nenhuma'}). "
-                                   f"Mexe em coisa sensível: {'; '.join(motivos)[:700]}", "mudança sensível só sai com o seu sim")
-        db.set_ctl("pub:pedido", json.dumps({"id": aid, "sha": sha, "marca": marca}))
-        return None
+        # Ordem do Lucas (17/12): o motor nunca espera por ele. Sai sozinho só o que vem ANTES do primeiro commit sensível; o
+        # sensível e o que veio depois ficam de fora, anotados no relatório (diário), sem pedido no painel. Ele ainda pode
+        # publicar tudo com o botão do painel.
+        sha, chaves, fora = _ate_onde_da(db, repo, atual, sha, pol)
+        marca = hashlib.sha256(json.dumps(fora).encode()).hexdigest()
+        if fora and db.get_ctl("pub:fora") != marca:
+            db.set_ctl("pub:fora", marca)
+            anotar(estado, "Ficou de fora da publicação automática (mexe em coisa sensível ou foi feito fora do motor), sem pedir nada: "
+                           f"{'; '.join(fora)[:600]}. Quem quiser publicar tudo usa o botão do painel.", "feito")
+        if not sha:
+            return None
     if not liberado and not _hora_do_lote(db, pol):
         return None
     if db.get_ctl("pub:testada") != sha:
@@ -242,6 +246,31 @@ def _passo(eng, cfg):
     anotar(estado, f"Publiquei a versão {sha[:7]} ({'com o sim do Lucas' if liberado else 'sozinho'}). Tarefas: {', '.join(chaves) or 'nenhuma'}. "
                    f"Arquivos: {', '.join(arquivos[:10])}. Falta a conferência do guarda.")
     return "publicada"
+
+
+def _ate_onde_da(db, repo, atual, topo, pol):
+    """(maior commit que sai sozinho, tarefas dele, motivos de ter ficado de fora). Commit '' = nenhum.
+    Só vale o que vem antes do primeiro sensível: a versão publicada é sempre uma história inteira, nunca com buraco."""
+    commits = _git(repo, "rev-list", "--reverse", "--first-parent", f"{atual}..{topo}").split()
+
+    def limpo(c):
+        chaves, sem = origem(db, repo, atual, c)
+        m = sensiveis(repo, atual, c, pol) + ([f"{len(sem)} mudança(s) feita(s) fora do motor ({sem[0][:7]})"] if sem else [])
+        return chaves, m
+
+    ate, lo, hi = 0, 1, len(commits)
+    while lo <= hi:                                       # os motivos só crescem com a história: busca binária
+        meio = (lo + hi) // 2
+        if limpo(commits[meio - 1])[1]:
+            hi = meio - 1
+        else:
+            ate, lo = meio, meio + 1
+    fora = limpo(topo)[1] if ate < len(commits) else []
+    if ate < len(commits):
+        fora = fora or limpo(commits[ate])[1]
+    if not ate:
+        return "", [], fora
+    return commits[ate - 1], limpo(commits[ate - 1])[0], fora
 
 
 def _encerrar(db, aid):
