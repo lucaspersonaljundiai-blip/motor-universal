@@ -234,6 +234,13 @@ class Engine:
         reason = self.budget.check()
         self._limite = reason
         if reason:
+            # 17/12: missão com tudo pronto segue 'active'. Sem tarefa que possa andar (só prontas ou deixadas de lado) não há o
+            # que o limite impeça: o motor fica ocioso e NÃO pede ampliação (a Fábrica pedia "mais tempo" a cada aprovação).
+            if not reason.startswith(DIA) and not self.db.one(
+                    "SELECT t.id FROM tasks t JOIN missions g ON g.id=t.mission_id WHERE g.state='active' "
+                    "AND t.state NOT IN ('done','blocked','blocked_human') LIMIT 1"):
+                self._limite = None
+                return "ocioso"
             if not reason.startswith(DIA):       # o teto do dia volta sozinho à meia-noite: não pede nada ao Lucas
                 issues.request_human(self.db, "despesa", reason, "ampliar o limite exige Lucas")   # deduplicado
             return "limite"
