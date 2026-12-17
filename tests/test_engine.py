@@ -52,6 +52,7 @@ class E2ETests(Base):
         self.assertEqual(e.db.one("SELECT verdict FROM audits")["verdict"], "reprovado")
         self.assertTrue(e.db.rows("SELECT * FROM issues WHERE kind='ERRO'"))
         eng.registry["aud"] = e.agent("aud", "auditor.py", APPROVE, code=False)
+        eng.registry["ex"] = e.agent("ex", "writer.py", "ok ")     # código igual ao reprovado não é auditado de novo (régua A6)
         eng.run(max_steps=5); self.assertEqual(self.state(), "done")
 
     def test_auditor_that_modifies_workspace_is_invalid(self):
