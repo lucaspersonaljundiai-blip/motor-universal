@@ -211,6 +211,40 @@ def _drop(path):
         os.remove(path)
 
 
+def _eol(data):
+    """Quebra de linha única de um texto: b'\\r\\n', b'\\n' ou None (binário, sem linhas ou misturado)."""
+    n = data.count(b"\n")
+    if not n or b"\0" in data:
+        return None
+    crlf = data.count(b"\r\n")
+    return b"\r\n" if crlf == n else b"\n" if crlf == 0 else None
+
+
+def _keep_eol(orig, tmp):
+    """CAUSA RAIZ (ocorrência 82): o executor regravava o arquivo com outra quebra de linha (CRLF<->LF) e o commit
+    mostrava o arquivo inteiro como alterado. Se o arquivo do projeto (`orig`) é texto com uma única quebra de linha
+    e o preparado (`tmp`) veio com outra (ou misturada), `tmp` é regravado com a quebra de linha original.
+    Só muda \\r\\n/\\n; binários (byte nulo) e arquivos novos ficam como o executor gravou."""
+    if os.path.islink(orig) or not os.path.isfile(orig):
+        return
+    try:
+        with open(orig, "rb") as fh:
+            want = _eol(fh.read())
+        if want is None:
+            return
+        with open(tmp, "rb") as fh:
+            new = fh.read()
+    except OSError:
+        return
+    if b"\0" in new or b"\n" not in new or _eol(new) == want:
+        return
+    fixed = new.replace(b"\r\n", b"\n")
+    if want == b"\r\n":
+        fixed = fixed.replace(b"\n", b"\r\n")
+    with open(tmp, "wb") as fh:
+        fh.write(fixed)
+
+
 class Sandbox:
     def __init__(self, source, track=True, code=False):
         self.code = code                # só na cópia de testes: código-fonte com "credentials" no nome entra
@@ -315,6 +349,7 @@ class Sandbox:
                     fd, tmp = tempfile.mkstemp(prefix=".motor-sync-", dir=d)
                     os.close(fd)
                     shutil.copy2(src, tmp)          # conteúdo preparado ANTES de tocar no projeto
+                    _keep_eol(dst, tmp)             # ocorrência 82: preserva a quebra de linha do arquivo do projeto
                 wrote = security.hash_file(tmp) if tmp else None
                 bak = _aside(dst)                   # instantâneo atômico do que está no projeto agora
                 if _content(bak) not in (self.start.get(rel), now.get(rel)):
