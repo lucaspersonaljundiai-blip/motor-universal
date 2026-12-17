@@ -41,6 +41,21 @@ OUR_TABLES = {"missions", "requirements", "tasks", "issues", "attempts", "eviden
               "approvals", "usage", "authorizations"}
 
 
+@contextmanager
+def transaction(db):
+    """Transação explícita: tudo ou nada. SQLite: BEGIN IMMEDIATE (trava de escrita já no início, serializa
+    leitura-decisão-escrita entre processos). PostgreSQL: BEGIN (usar SELECT ... FOR UPDATE nas releituras).
+    db.lock fica retido até o fim para que outras threads não usem a mesma conexão no meio da transação."""
+    with db.lock:
+        db.exec("BEGIN" if db.pg else "BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            db.exec("ROLLBACK")
+            raise
+        db.exec("COMMIT")
+
+
 class Db:
     def __init__(self, path: str | None = None, dsn: str | None = None):
         self.dsn = dsn or os.environ.get("MOTOR_DSN")

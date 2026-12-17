@@ -9,6 +9,7 @@ import json, os, threading, time
 from contextlib import contextmanager
 
 from . import sandbox, security, states
+from .db import transaction      # reexportado: o motor usa watchdog.transaction
 
 CHECK_INTERVAL = 60
 STALL_AFTER = 300
@@ -69,21 +70,6 @@ def release_stage(db, task_id, owner):
 def checkpoint(db, task_id, **data):
     db.update("tasks", task_id, checkpoint=data, updated=time.time())
     db.event("checkpoint", task_id, **{k: v for k, v in data.items() if k != "output"})
-
-
-@contextmanager
-def transaction(db):
-    """Transação explícita: tudo ou nada. SQLite: BEGIN IMMEDIATE (trava de escrita já no início, serializa
-    leitura-decisão-escrita entre processos). PostgreSQL: BEGIN (usar SELECT ... FOR UPDATE nas releituras).
-    db.lock fica retido até o fim para que outras threads não usem a mesma conexão no meio da transação."""
-    with db.lock:
-        db.exec("BEGIN" if db.pg else "BEGIN IMMEDIATE")
-        try:
-            yield
-        except BaseException:
-            db.exec("ROLLBACK")
-            raise
-        db.exec("COMMIT")
 
 
 def _block_issue(db, task_id, n):

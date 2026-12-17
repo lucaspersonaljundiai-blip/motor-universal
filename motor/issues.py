@@ -2,6 +2,8 @@
 from __future__ import annotations
 import hashlib, json, re, time
 
+from .db import transaction      # camada de baixo: issues não depende de watchdog (que depende de issues)
+
 KINDS = ("ERRO", "PENDENCIA", "LACUNA")
 SEV = {"critica": 0, "alta": 1, "media": 2, "baixa": 3}
 OPEN_STATES = ("open", "in_progress", "blocked")
@@ -92,18 +94,18 @@ def request_human(db, kind, descr, why, task_id=None):
                 (kind, descr, NUMERO_PEDIDO))
     if ex:
         return ex["id"]
-    from . import authz, watchdog      # autorização já concedida e ainda válida: não pergunta de novo
+    from . import authz      # autorização já concedida e ainda válida: não pergunta de novo
     cover = authz.find(db, kind, descr)
     if cover:
         authz.consume(db, cover)
-        with watchdog.transaction(db):     # o id só existe após o INSERT: o marcador nunca fica gravado
+        with transaction(db):     # o id só existe após o INSERT: o marcador nunca fica gravado
             aid = db.insert("approvals", kind=kind, descr=descr, state=f"approved:{cover['granted_by']}:autorizacao#{cover['id']}", ts=time.time())
             db.exec("UPDATE approvals SET descr=? WHERE id=?", (descr.replace(NUMERO_PEDIDO, str(aid)), aid))
         return aid
-    with watchdog.transaction(db):
+    with transaction(db):
         aid = db.insert("approvals", kind=kind, descr=f"{descr} | justificativa: {why}", state="pending", ts=time.time())
         descr = descr.replace(NUMERO_PEDIDO, str(aid))
-        db.exec("UPDATE approvals SET descr=? WHERE id=?", (descr, aid))   # chave de dedupe = descr limpa
+        db.exec("UPDATE approvals SET descr=? WHERE id=?", (descr, aid))   # grava sem justificativa e com o id no marcador (base da dedupe)
     open_issue(db, "PENDENCIA", f"Aguardando autorização humana ({kind}): {descr}. Justificativa: {why}", "alta", task_id,
                owner="lucas", fingerprint=f"human-{kind}-{descr}"[:200],
                criteria="Aprovação humana registrada em approvals (aprovada por Lucas).")
