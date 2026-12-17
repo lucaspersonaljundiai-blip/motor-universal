@@ -34,6 +34,10 @@ def build(args):
         cfg["authz_repo"] = requested
     if owns_db:
         cfg.setdefault("test_log", os.path.join(work, "state", "testes-ao-vivo.log"))
+    cfg.pop("publicacao", None)                        # o ambiente não liga nem aponta a publicação automática para outro lugar
+    if owns_db and os.path.dirname(os.path.realpath(ROOT)) == os.path.realpath(os.path.join(work, "state", "releases")):
+        # só o motor que roda de uma release do próprio repositório publica; a política é a da versão em uso
+        cfg["publicacao"] = {"estado": os.path.join(work, "state"), "politica": os.path.join(ROOT, "config", "publicacao.json"), "cada": 60}
     return db, reg, Engine(db, reg, args.workdir, ROOT, cfg)
 
 

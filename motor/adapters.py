@@ -238,6 +238,35 @@ def program_identity(argv):
     return names
 
 
+_TROCA_CODEX = {"-s", "--sandbox"}
+_SOLTA = {"--full-auto", "--yolo", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-skip-permissions",
+          "--allow-dangerously-skip-permissions"}
+_LEITURA_CLAUDE = {"--permission-mode": "plan", "--allowedTools": "Read,Glob,Grep",
+                   "--disallowedTools": "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch"}
+
+
+def somente_leitura(argv):
+    """Comando do auditor sem permissão de escrita, qualquer que seja a configuração: no Codex e no Claude o modo de leitura é
+    imposto aqui. Outro programa fica como está (trabalha numa cópia que é descartada)."""
+    quem = program_identity(argv)
+    if not quem & {"codex", "claude"}:
+        return list(argv)
+    codex, out, i = "codex" in quem, [], 0
+    while i < len(argv):
+        a, nome = argv[i], argv[i].split("=", 1)[0]
+        trocado = nome in (_TROCA_CODEX if codex else _LEITURA_CLAUDE)
+        if a in _SOLTA or trocado:
+            i += 1 if a in _SOLTA or "=" in a else 2
+        elif codex and a in ("-c", "--config") and re.match(r"\s*(sandbox|approval)", (argv + [""])[i + 1]):
+            i += 2
+        else:
+            out.append(a); i += 1
+    if codex:
+        n = out.index("exec") + 1 if "exec" in out else 1
+        return out[:n] + ["-s", "read-only"] + out[n:]
+    return out + [x for par in _LEITURA_CLAUDE.items() for x in par]
+
+
 class Adapter:
     name = "base"
     capabilities: dict = {}
@@ -282,6 +311,8 @@ class CommandAdapter(Adapter):
 
     def run(self, prompt, cwd, env=None, timeout=900, on_activity=None, should_stop=None, on_start=None, mode="exec"):
         base = self.audit_argv if (mode == "audit" and self.audit_argv) else self.argv
+        if mode == "audit":
+            base = somente_leitura(base)
         exe = shutil.which(base[0]) or base[0]     # resolve .cmd/.exe no Windows (npm instala shims .cmd)
         argv = without_user_connectors([exe, *base[1:]])
         res = run_monitored(argv, cwd, env or security.clean_env(), prompt, timeout, on_activity, should_stop,

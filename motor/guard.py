@@ -8,7 +8,7 @@ A cada `interval` (60 s): confere o daemon do motor (processo vivo + heartbeat r
 from __future__ import annotations
 import argparse, os, subprocess, sys, time
 
-from . import release, sandbox
+from . import publica, release, sandbox
 from .adapters import kill_pid_tree
 from .db import Db
 
@@ -90,6 +90,7 @@ class Guard:
         self.log_path = os.path.join(self.state, "guard.log")
         self.hb_timeout, self.interval, self.clock = hb_timeout, interval, clock
         self.proc = None; self.job = None; self.started_at = 0.0; self.restarts = 0; self.release_id = None; self.update_at = None
+        self.publicacao = None                               # publicação automática conferida por este guarda
         self.swap_wait = None                                # versão nova aguardando o motor sair de uma tarefa (ocorrência 90)
 
     # ---- log / lock
@@ -286,6 +287,31 @@ class Guard:
             self.log("rollback", de=short or "-", para=rb[0])   # a release revertida é revalidada na próxima volta
         self.log("rollback_indisponivel", release="-"); return None
 
+    def conferir_publicacao(self):
+        """Publicação automática: confere a versão nova ANTES de ligar o motor nela; se falhar, volta para a anterior sozinho."""
+        short, path = release.current(self.state)
+        dados = publica.pendente(self.state, short) if short else None
+        if not dados or self._problems(short):
+            return                                           # release adulterada já é tratada em resolve_release
+        motivo = publica.conferir(self.state, path, dados, self.db_path, self.workdir)
+        self.publicacao = dados
+        self.log("publicacao_conferida", release=short, ok=not motivo)
+        if motivo:
+            rb = release.rollback(self.state)
+            self.log("rollback" if rb[0] else "rollback_indisponivel", de=short, para=rb[0] or "-")
+        self._registrar_publicacao(dados, motivo)
+
+    def _registrar_publicacao(self, dados, motivo):
+        db = None
+        try:
+            db = None if self._banco_ausente() else Db(self.db_path)
+            publica.registrar(self.state, dados, motivo, db)
+        except Exception as e:                               # registrar nunca impede o motor de voltar a rodar
+            self.log("registro_falhou", erro=type(e).__name__)
+        finally:
+            if db is not None:
+                db.close()
+
     def ensure_release_ok(self):
         return self.resolve_release() is not None
 
@@ -337,6 +363,7 @@ class Guard:
                 self.stop_daemon("atualizacao")
                 if (h := self.human_halt()):
                     return h
+                self.conferir_publicacao()
                 self.start_daemon("atualizacao"); return "atualizado" if self.proc else "release_invalida"
             self.swap_wait = None
             self._limpar_pedido_troca()                       # sem troca a fazer: nenhum pedido antigo fica pendurado
@@ -360,6 +387,7 @@ class Guard:
                 self.log("atualizacao_falhou", release=self.release_id)      # morreu logo após atualizar: reverte
                 rb = release.rollback(self.state)
                 self.log("rollback" if rb[0] else "rollback_indisponivel", de=self.release_id, para=rb[0] or "-")
+                self._registrar_publicacao(self.publicacao or {"sha": self.release_id, "de": rb[0]}, "o motor caiu logo depois de ligar nela")
             self.update_at = None; self.proc = None
         h = self.human_halt()
         if h:

@@ -3,7 +3,7 @@ import json, subprocess, unittest
 from motor import planner
 from tests.helpers import Env, PY
 
-APPROVE, REJECT = "VEREDITO: APROVADO", "VEREDITO: REPROVADO"
+APPROVE, REJECT = "VEREDITO: APROVADO", "VEREDITO: REPROVADO\nFALHAS NO ESCOPO:\n- arquivo: out.txt | trecho: ok | o que mudar: faltou X | viola: critério da tarefa"
 EXISTS = lambda f: f'"{PY}" -c "import os,sys;sys.exit(0 if os.path.exists(\'{f}\') else 1)"'
 
 

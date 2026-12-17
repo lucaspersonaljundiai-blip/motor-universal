@@ -1,0 +1,32 @@
+{
+ "ligado": true,
+ "intervalo_horas": 6,
+ "sensiveis": [
+  "config/*", ".claude/*", ".codex/*", ".github/*", ".git*", ".mcp.json", ".vscode/*", "state/*",
+  "CLAUDE.md", "AGENTS.md", "SECURITY.md", "MISSION.md", "ACCEPTANCE.md", "docs/permissions*", "docs/PERMISSION_POLICY.md",
+  ".env", ".env.*", "*credentials*", "*secret*", "*.pem", "*id_rsa*", "*.pth", "sitecustomize.py", "usercustomize.py", "requirements*.txt",
+  "tests/*", "acceptance/*",
+  "motor/resources.py", "motor/security.py", "motor/authz.py", "motor/sandbox.py", "motor/adapters.py", "motor/vcs.py", "motor/deps.py",
+  "motor/regua.py", "motor/audit_diff.py", "motor/publica.py", "motor/release.py", "motor/guard.py"
+ ],
+ "funcoes": {
+  "motor/engine.py": ["(fora de função)", "_split_auditoria", "_fora_do_portugues", "__init__", "halted", "_halt_signal", "integrity_ok", "step", "_step",
+   "_unblock_human", "_diagnose", "_correcoes", "_run_tests", "_acceptance_cmd", "pick_auditor", "_audit*", "_reprovar", "_escalate_no_files",
+   "_authorized", "_task_hashes", "_digest", "_evidence_digest", "_content_changed", "_reject_changed", "_finalize*", "coverage_audit"],
+  "motor/issues.py": ["request_human", "approve", "close_human_issue", "_MARK_OK"],
+  "motor/cli.py": ["build", "_may_publish", "_human_order", "main"],
+  "motor/dashboard.py": ["make_server", "do_POST", "do_GET"]
+ },
+ "palavras": ["MOTOR_CFG", "max_cost", "max_seconds", "DEFAULT_LIMITS", "limite de (gasto|custo)", "api[_-]?key", "\\bsenhas?\\b", "\\bpassword", "credencia",
+  "nexus", "\\blara\\b", "time[ _-]?sangu[ií]neo"],
+ "testes": [
+  "\"{py}\" -W ignore -m unittest discover -s tests -t .",
+  "\"{py}\" -W ignore -m unittest discover -s acceptance"
+ ],
+ "tempo_testes": 2700,
+ "fumaca": [
+  "\"{py}\" -P -m motor.cli status --db \"{db}\" --workdir \"{workdir}\"",
+  "\"{py}\" -W ignore -m unittest tests.test_audit_verdict tests.test_unblock"
+ ],
+ "tempo_fumaca": 150
+}

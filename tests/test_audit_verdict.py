@@ -2,6 +2,9 @@ import sys, tempfile, unittest
 from motor.adapters import run_monitored
 
 
+FALHA = "- arquivo: a.py | trecho: x | o que mudar: corrigir | viola: critério da tarefa\n"
+
+
 class StdoutSeparated(unittest.TestCase):
     def test_final_answer_is_kept_apart_from_stderr_noise(self):
         code = ("import sys; sys.stderr.write('WARNING: ruido\\nVEREDITO: APROVADO (eco)\\n'); sys.stderr.flush();"
@@ -38,10 +41,10 @@ class VerdictFromFinalAnswer(unittest.TestCase):
         self.assertEqual(r, "finalizou")
 
     def test_echo_in_transcript_never_approves(self):
-        r, db = self.run_audit("VEREDITO: APROVADO\n", "VEREDITO: REPROVADO\nfalha\n")
+        r, db = self.run_audit("VEREDITO: APROVADO\n", "VEREDITO: REPROVADO\n" + FALHA)
         self.assertEqual(r, "auditoria-reprovada")
 
     def test_rejection_at_attempt_limit_blocks(self):
-        r, db = self.run_audit("x", "VEREDITO: REPROVADO\n", attempts=4)
+        r, db = self.run_audit("x", "VEREDITO: REPROVADO\n" + FALHA, attempts=4)
         self.assertEqual(r, "bloqueada")
         self.assertEqual(db.one("SELECT state FROM tasks")["state"], "blocked")

@@ -88,3 +88,18 @@ intervenção humana, em dois casos:
    do item 1 antes de subir o daemon e usa a release revertida se o rollback tiver sido bem-sucedido e ela passar na validação.
 
 Todos os eventos ficam em `state/guard.log`.
+
+## Publicação automática (`motor/publica.py`)
+
+Ordem do Lucas de 16/12/2026: versão sem nada sensível sai sozinha. O comando `release` continua exigindo a confirmação dele.
+
+1. **Quando:** entre tarefas, com a fila vazia, ou a cada `intervalo_horas` (6) com a fila cheia.
+2. **Só publica se tudo valer:** cada commit veio de uma tarefa testada e aprovada na auditoria; nada sensível mudou; a suíte e o
+   aceite passam numa cópia do commit exato que será publicado.
+3. **Coisa sensível** (`config/publicacao.json`: arquivos, funções e palavras) ou commit feito fora do motor vira um pedido
+   `publicacao` ao Lucas. O motor segue com as outras tarefas. Com o sim, sai exatamente a versão que ele viu.
+4. **Conferência:** a guarda roda `status` e testes rápidos com o código novo antes de ligar o daemon nele. Se falhar, ou se o
+   daemon cair em menos de 120 segundos, volta para a `PREVIOUS`, marca a nova em `BAD` e abre uma ocorrência para o Lucas.
+5. **Registro:** eventos `publicacao` e `publicacao_conferida` e uma linha em `state/diario.jsonl`.
+
+A política usada é sempre a da versão em uso. Sem política legível, nada é publicado sozinho. Para desligar: `"ligado": false`.

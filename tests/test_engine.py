@@ -6,7 +6,7 @@ from motor.engine import Engine
 from motor.supervisor import supervise
 from tests.helpers import Env, PY
 
-APPROVE, REJECT = "VEREDITO: APROVADO", "VEREDITO: REPROVADO\nfaltou X"
+APPROVE, REJECT = "VEREDITO: APROVADO", "VEREDITO: REPROVADO\nFALHAS NO ESCOPO:\n- arquivo: out.txt | trecho: ok | o que mudar: faltou X | viola: critério da tarefa"
 
 
 class Base(unittest.TestCase):
